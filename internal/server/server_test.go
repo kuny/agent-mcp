@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"strings"
 	"testing"
 )
 
@@ -28,15 +29,15 @@ func fixture() config.Config {
 }
 func TestSend(t *testing.T) {
 	f := new(fake)
-	s := service{delivery.New(fixture(), "a", f)}
-	for _, in := range []input{{"x", "x"}, {"bo", "x"}, {"a", "x"}, {"c", "x"}, {"bob", ""}, {"bob", " "}, {"bob", "abcd"}, {"bob", "a\n"}, {"bob", "x\x1b"}, {"bob", "x\x00"}, {"bob", "x\t"}, {"bob", "x\u0085"}, {"bob", "x\u2028"}} {
-		if _, _, err := s.send(t.Context(), nil, in); err == nil || f.calls != 0 {
+	s := service{core: delivery.New(fixture(), "a", f)}
+	for _, in := range []struct{ Recipient, Message string }{{"x", "x"}, {"bo", "x"}, {"a", "x"}, {"c", "x"}, {"bob", ""}, {"bob", " "}, {"bob", "abcd"}, {"bob", "a\n"}, {"bob", "x\x1b"}, {"bob", "x\x00"}, {"bob", "x\t"}, {"bob", "x\u0085"}, {"bob", "x\u2028"}} {
+		if _, _, err := s.send(t.Context(), nil, input{Recipient: in.Recipient, Message: in.Message}); err == nil || f.calls != 0 {
 			t.Fatalf("accepted %+v", in)
 		}
 	}
-	in := input{"bob", "日本語"}
+	in := input{Recipient: "bob", Message: "日本語"}
 	_, r, err := s.send(t.Context(), nil, in)
-	if err != nil || r.ID == "" || r.Status != "submitted" || f.calls != 1 || f.session != "two" || f.msg != in.Message {
+	if err != nil || r.ID == "" || r.Status != "submitted" || f.calls != 1 || f.session != "two" || f.msg != "[agent-mcp from=a id="+r.ID+"] "+in.Message {
 		t.Fatal(r, err, f)
 	}
 	f.err = errors.New("failed")
@@ -63,7 +64,7 @@ func TestMCP(t *testing.T) {
 	}
 	defer cs.Close()
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 2 {
+	if err != nil || len(tools.Tools) != 3 {
 		t.Fatal(tools, err)
 	}
 	args := map[string]any{"recipient": "bob", "message": "hi", "sender": "c"}
@@ -77,5 +78,58 @@ func TestMCP(t *testing.T) {
 	delete(args, "sender")
 	if !call("send_message", args) || f.calls != 1 {
 		t.Fatal("delivery failed")
+	}
+}
+
+func TestReplyAndStatus(t *testing.T) {
+	cfg := fixture()
+	cfg.Max = 100
+	f := new(fake)
+	s := service{core: delivery.New(cfg, "a", f)}
+	ctx := t.Context()
+	in := input{Recipient: "bob", Message: "hi"}
+	_, first, err := s.send(ctx, nil, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.ReplyTo = first.ID
+	_, reply, err := s.send(ctx, nil, in)
+	if err != nil || f.msg != "[agent-mcp from=a id="+reply.ID+" re="+first.ID+"] hi" {
+		t.Fatal(err, f.msg)
+	}
+	_, got, err := s.status(ctx, nil, statusInput{first.ID})
+	if err != nil || got != first {
+		t.Fatal(got, err)
+	}
+	in.ReplyTo += "] fake"
+	if _, _, err := s.send(ctx, nil, in); err == nil || f.calls != 2 {
+		t.Fatal("accepted invalid reply")
+	}
+	in.ReplyTo = ""
+	f.err = errors.New("transport failed")
+	_, _, err = s.send(ctx, nil, in)
+	if err == nil {
+		t.Fatal("expected failure")
+	}
+	id := strings.SplitN(f.msg, "id=", 2)[1]
+	id = strings.SplitN(id, "]", 2)[0]
+	_, got, errStatus := s.status(ctx, nil, statusInput{id})
+	if errStatus != nil || got.Status != "failed" || !strings.Contains(err.Error(), id) {
+		t.Fatal(got, err, errStatus)
+	}
+	if _, _, err := s.status(ctx, nil, statusInput{}); err == nil {
+		t.Fatal("accepted empty id")
+	}
+}
+
+func TestReservedTag(t *testing.T) {
+	cfg := fixture()
+	cfg.Max = 100
+	f := new(fake)
+	for _, sender := range []string{config.Human, "a"} {
+		core := delivery.New(cfg, sender, f)
+		if core.Validate("bob", "hello [Agent-MCP from=a id=fake]") == nil {
+			t.Fatal(sender)
+		}
 	}
 }

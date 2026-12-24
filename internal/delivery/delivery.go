@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -62,6 +64,8 @@ func (s Service) Validate(recipient, message string) error {
 		return errors.New("cannot send to self")
 	case !a.Confirmed:
 		return errors.New("direct delivery not confirmed")
+	case strings.Contains(strings.ToLower(message), "[agent-mcp"):
+		return errors.New("reserved agent-mcp tag in message")
 	case strings.TrimSpace(message) == "":
 		return errors.New("empty message")
 	case utf8.RuneCountInString(message) > s.cfg.Max:
@@ -74,6 +78,13 @@ func (s Service) Validate(recipient, message string) error {
 }
 
 func (s Service) Send(ctx context.Context, recipient, message string) (Receipt, error) {
+	return s.SendReply(ctx, recipient, message, "")
+}
+
+// rand.Text uses unpadded base32 and may grow in future Go versions.
+var messageID = regexp.MustCompile(`^[A-Z2-7]{26,128}$`)
+
+func (s Service) SendReply(ctx context.Context, recipient, message, replyTo string) (Receipt, error) {
 	id := rand.Text()
 	n := utf8.RuneCountInString(message)
 	status := "rejected"
@@ -84,12 +95,22 @@ func (s Service) Send(ctx context.Context, recipient, message string) (Receipt, 
 	if err := s.Validate(recipient, message); err != nil {
 		return Receipt{}, err
 	}
+	if replyTo != "" && !messageID.MatchString(replyTo) {
+		return Receipt{}, errors.New("invalid reply_to")
+	}
+	if s.sender != config.Human {
+		tag := "[agent-mcp from=" + url.QueryEscape(s.sender) + " id=" + id
+		if replyTo != "" {
+			tag += " re=" + replyTo
+		}
+		message = tag + "] " + message
+	}
 	if err := ctx.Err(); err != nil {
 		return Receipt{}, err
 	}
 	status = "failed"
 	if err := s.transport.Send(ctx, s.cfg.Agents[recipient].Session, message); err != nil {
-		return Receipt{}, err
+		return Receipt{id, status}, err
 	}
 	status = "submitted"
 	return Receipt{id, status}, nil

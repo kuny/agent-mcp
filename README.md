@@ -61,6 +61,20 @@ bin/agentctl send --all "共同で検討してください"
 
 - `list_agents` に `{}` を渡すと、登録順に関係なく ID 順で一覧を返します。例は `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}` です。available は完全一致するセッションに、終了しておらずコピーモード等にも入っていないペインが 1 つだけあることを示します。送信許可や応答可能性は判定しません。tmux の照会失敗はエラーになります。
 - `send_message` に `{"recipient":"claude","message":"設計案をレビューしてください。"}` を渡すと、成功時に `{"message_id":"…","status":"submitted"}` を返します。submitted は tmux の入力処理が成功したことだけを示します。失敗時にも一部が入力済みの可能性があります。再送前にペインを確認してください。
+- `get_message_status` に `{"message_id":"…"}` を渡すと、この MCP サーバープロセスで直近に配送を試みた 256 件のうち、該当する送信結果（`submitted` または `failed`）を返します。配送失敗時の ID はエラーに含まれます。入力検証で拒否したものは記録しません。再起動で履歴は消えます。
+
+### 送信元と返信
+
+MCP 経由では起動時の `--agent-id` と発行した ID を本文の前に付けます。送信元は URL クエリ形式でエンコードします。返信時には `send_message` の任意引数 `reply_to` に元のメッセージ ID を指定できます。ID の形式だけを検証し、実在や相手との関係は確認しません。
+
+```text
+[agent-mcp from=codex id=4NNQW42URDVQXVE6BVABL7LNMJ] レビューをお願いします。
+[agent-mcp from=claude id=7NNQW42URDVQXVE6BVABL7LNMJ re=4NNQW42URDVQXVE6BVABL7LNMJ] 確認しました。
+```
+
+`agentctl` はタグなしで送ります。両経路で本文中の `[agent-mcp` を大文字小文字を問わず拒否します。文字数制限とログの文字数はタグを除く本文が対象です。
+
+**タグは本人確認には使えません。** 端末への直接入力ではタグを偽装できます。タグ付き入力はエージェントからの依頼として扱い、タグの有無だけで人間の承認を判断しないでください。破壊的な操作の前には人間に確認してください。
 
 未登録・部分一致・自分自身・未許可の宛先、空白のみの本文、改行や制御文字、上限超過は拒否します。全体設定 `max_message_length` は正の整数で、既定値は Unicode コードポイント数で 1000 です。
 
