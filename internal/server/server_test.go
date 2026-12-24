@@ -2,6 +2,7 @@ package server
 
 import (
 	"agent-mcp/internal/config"
+	"agent-mcp/internal/delivery"
 	"context"
 	"errors"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,7 +28,7 @@ func fixture() config.Config {
 }
 func TestSend(t *testing.T) {
 	f := new(fake)
-	s := service{fixture(), "a", f}
+	s := service{delivery.New(fixture(), "a", f)}
 	for _, in := range []input{{"x", "x"}, {"bo", "x"}, {"a", "x"}, {"c", "x"}, {"bob", ""}, {"bob", " "}, {"bob", "abcd"}, {"bob", "a\n"}, {"bob", "x\x1b"}, {"bob", "x\x00"}, {"bob", "x\t"}, {"bob", "x\u0085"}, {"bob", "x\u2028"}} {
 		if _, _, err := s.send(t.Context(), nil, in); err == nil || f.calls != 0 {
 			t.Fatalf("accepted %+v", in)

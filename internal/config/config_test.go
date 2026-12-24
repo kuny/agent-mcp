@@ -21,6 +21,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal("unknown sender")
 	}
 	for _, data := range []string{
+		`{"agents":{"a":{"transport":"tmux","session":"one"},"human":{"transport":"tmux","session":"two"}}}`,
 		`{"agents":{"a":{"transport":"tmux","session":"one"},"b":{"transport":"tmux","session":"one"}}}`,
 		`{"agents":{"a":{"transport":"other","session":"one"}}}`,
 		`{"max_message_length":0,"agents":{"a":{"transport":"tmux","session":"one"}}}`,

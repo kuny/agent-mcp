@@ -39,7 +39,25 @@ codex mcp add agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --ag
 
 同じ MCP サーバープロセスで同じ宛先への配送が進行中の場合、後続の送信は拒否されます。別プロセスからの入力や、再確認から Enter までの間の状態変化は防げません。
 
-## ツール
+## 人間向け CLI（agentctl）
+
+`make build` で `bin/agent-mcp` と `bin/agentctl` を生成します。CLI は実行のたびにカレントディレクトリの `config.json` を読み込みます。別の場所を指定する場合は `bin/agentctl --config /path/to/config.json list` のようにコマンドの前に指定します。
+
+```sh
+bin/agentctl --help
+bin/agentctl list
+bin/agentctl send claude "設計案を作成してください"
+bin/agentctl send codex "設計案をレビューしてください"
+bin/agentctl send --all "共同で検討してください"
+```
+
+`AVAILABLE` は MCP の `list_agents` と同じ判定です。送信許可や受信準備は保証しません。送信前に対象の全ペインでエージェントが空の入力欄で待機していることを確認してください。`submitted` は tmux への入力成功を示し、エージェントによる受領や処理完了は確認しません。
+
+`--all` は全宛先の本文と送信許可を事前に検証し、違反があれば一件も送りません。検証を通ると ID 昇順に、各宛先の `submit_delay_ms` を適用して順次送信します。**一斉送信は非原子的です。** 最初の配送エラーで停止し、成功（`submitted`）、失敗（`failed`）、未送信（`not_attempted`）を表示します。取り消しも自動再送も行いません。失敗や中断でも本文が残る場合があります。再実行で重複しないよう各ペインを確認してください。
+
+成功結果は標準出力、エラーと送信ログは標準エラーに出ます。終了コードは全件成功が 0、実行エラー・一部失敗・キャンセルが 1、引数の誤りが 2 です。ログの送信者は `human` 固定です。この ID は予約済みで、設定の `agents` には登録できません。実行者の本人確認は行いません。本文がシェル履歴やプロセス一覧に残る場合があります。
+
+## MCP ツール
 
 - `list_agents` に `{}` を渡すと、登録順に関係なく ID 順で一覧を返します。例は `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}` です。available は完全一致するセッションに、終了しておらずコピーモード等にも入っていないペインが 1 つだけあることを示します。送信許可や応答可能性は判定しません。tmux の照会失敗はエラーになります。
 - `send_message` に `{"recipient":"claude","message":"設計案をレビューしてください。"}` を渡すと、成功時に `{"message_id":"…","status":"submitted"}` を返します。submitted は tmux の入力処理が成功したことだけを示します。失敗時にも一部が入力済みの可能性があります。再送前にペインを確認してください。
@@ -50,7 +68,7 @@ codex mcp add agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --ag
 
 ## 実装
 
-`internal/server` が MCP ツールと送信条件を管理し、Transport インターフェースを通じて `internal/tmux` に配送を委譲します。tmux はシェルを介さず os/exec で呼び出し、ペイン ID を指定して send-keys -l と Enter を別々の tmux コマンドで送ります。
+MCP ツール（`internal/server`）と CLI（`cmd/agentctl`）は一覧取得・検証・送信・ログ記録を `internal/delivery` で共有し、Transport インターフェースを通じて `internal/tmux` に配送を委譲します。tmux はシェルを介さず os/exec で呼び出し、ペイン ID を指定して send-keys -l と Enter を別々の tmux コマンドで送ります。
 
 ## ライセンス
 

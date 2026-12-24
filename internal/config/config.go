@@ -32,7 +32,20 @@ type Config struct {
 	Max    int              `json:"max_message_length"`
 }
 
+const Human = "human"
+
 func Load(path, sender string) (Config, error) {
+	c, err := LoadConfig(path)
+	if err != nil {
+		return Config{}, err
+	}
+	if _, ok := c.Agents[sender]; !ok {
+		return Config{}, errors.New("unregistered sender")
+	}
+	return c, nil
+}
+
+func LoadConfig(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, err
@@ -46,8 +59,8 @@ func Load(path, sender string) (Config, error) {
 	if dec.Decode(new(any)) != io.EOF || c.Max <= 0 {
 		return Config{}, errors.New("invalid config or message limit")
 	}
-	if _, ok := c.Agents[sender]; !ok {
-		return Config{}, errors.New("unregistered sender")
+	if _, ok := c.Agents[Human]; ok {
+		return Config{}, errors.New("human is a reserved ID")
 	}
 	seen := map[string]bool{}
 	for id, a := range c.Agents {
