@@ -1,0 +1,45 @@
+# agent-mcp
+
+Claude Code と Codex CLI など、別々の tmux セッションで動くエージェント間で、1 行のメッセージを送る実験用 stdio MCP サーバーです。[仕様書](docs/spec.md) に沿い、エージェントの起動・終了、自動返信、再送、保存は行いません。
+
+**直接送信は既定で無効です。** 有効にすると、宛先ペインに本文と Enter が入力されます。シェルが開いていれば本文がコマンドとして実行される危険があり、承認画面では意図しない操作につながります。tmux では受信準備を完全に検証できません。管理者が送信の都度、受信側が空の入力欄で待機していることを確認できる環境でのみ使用してください。無人運転には使えません。
+
+## ビルドと検証
+
+Go 1.25 以上、tmux、make を用意します。Go 1.27.5 と tmux 3.8a で動作確認しました。公式 [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/tree/v1.9.1) v1.9.1 を使用し、stdio では MCP 2025-11-25 の初期化とツール一覧取得を確認しました。
+
+```sh
+make build
+make test
+cp configs/example.json config.json
+```
+
+テストは専用の一時ソケットで tmux を起動し、ダミー受信プログラム tee で本文と改行を検証します。実際の AI は起動しません。tmux がない場合は結合テストをスキップします。実行状況は `go test -v -count=1 ./internal/tmux` で確認できます。
+
+## 設定と登録
+
+1. [設定例](configs/example.json) をコピーした config.json で、各 ID に固有の tmux セッション名を指定します。各セッションは全ウィンドウを合わせて 1 ペインにしてください。両プロセスから同じ tmux サーバーに接続できる必要があります。
+2. 下記をリポジトリ直下で実行します。各 CLI が自分の ID で専用の MCP サーバープロセスを起動します。Claude Code の登録は対象プロジェクトで行い、別ディレクトリから登録するときは絶対パスに書き換えてください。
+
+```sh
+claude mcp add --transport stdio agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --agent-id claude
+codex mcp add agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --agent-id codex
+```
+
+3. それぞれのセッションで CLI を起動し、まず list_agents で宛先を確認します。
+4. 管理者が受信準備を確認した宛先だけ `direct_send_confirmed` を true にし、送信側の MCP サーバーを再起動します。たとえば Codex から Claude に送る場合は agents.claude の設定を変更します。許可は自動失効しません。終了時は false に戻し、設定を読み込んだ全プロセスを再起動してください。
+
+設定は起動時に読み込みます。`--agent-id` は登録済みの ID を指定します。認証機能はありません。管理者が設定、実行ファイル、起動引数、PATH と tmux ソケットを保護してください。エージェントのサンドボックスは有効のまま、サーバーに必要な設定の読み取り、tmux 実行、専用ソケットへのアクセスだけを許可してください。ソケットへのアクセスは同じ tmux サーバーの他のセッションにも及ぶため、実験用の環境を分離してください。
+
+## ツール
+
+- `list_agents` に `{}` を渡すと、登録順に関係なく ID 順で一覧を返します。例は `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}` です。available は完全一致するセッションに、終了しておらずコピーモード等にも入っていないペインが 1 つだけあることを示します。送信許可や応答可能性は判定しません。tmux の照会失敗はエラーになります。
+- `send_message` に `{"recipient":"claude","message":"設計案をレビューしてください。"}` を渡すと、成功時に `{"message_id":"…","status":"submitted"}` を返します。submitted は tmux の入力処理が成功したことだけを示します。失敗時にも一部が入力済みの可能性があります。再送前にペインを確認してください。
+
+未登録・部分一致・自分自身・未許可の宛先、空白のみの本文、改行や制御文字、上限超過は拒否します。全体設定 `max_message_length` は正の整数で、既定値は Unicode コードポイント数で 1000 です。
+
+送信処理では日時、メッセージ ID、送信者、宛先、文字数、結果を標準エラーに記録します。本文はログに含めません。標準出力は MCP 専用です。受信側の画面や履歴には本文が残る場合があります。
+
+## 実装
+
+`internal/server` が MCP ツールと送信条件を管理し、Transport インターフェースを通じて `internal/tmux` に配送を委譲します。tmux はシェルを介さず os/exec で呼び出し、ペイン ID を指定して send-keys -l と Enter を別々の tmux コマンドで送ります。
