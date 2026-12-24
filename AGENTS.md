@@ -1,6 +1,7 @@
 # AGENTS.md
 
-## プロジェクト概要
-- このリポジトリはAIエージェント間でメッセージのやり取りを行うためのMCPサーバーのリポジトリです。
-- `docs/spec.md`に仕様書があります。
+[日本語](AGENTS.ja.md)
 
+## Project overview
+- This repository contains an MCP server for exchanging messages between AI agents.
+- See the [specification](docs/spec.md).

@@ -1,14 +1,16 @@
-# agent-mcp 拡張設計：人間向け通信CLI（agentctl）
+# agent-mcp extension design for a human-operated messaging CLI (agentctl)
 
-## 1. 目的
+[日本語](spec3.ja.md)
 
-人間がターミナルからAIエージェントへメッセージを送信するためのCLIツール `agentctl` を追加する。
+## 1. Purpose
 
-既存のagent-mcpを拡張するものとし、独立したプロジェクトにはしない。
+Add `agentctl`, a CLI that lets people send messages to AI agents from a terminal.
 
-既存の設定ファイル、メッセージ検証、配送処理、不変条件を再利用することを基本方針とする。
+Build it as an extension of the existing agent-mcp project.
 
-## 2. システム構成
+Reuse the existing configuration file, message validation, delivery logic, and invariants.
+
+## 2. Architecture
 
 ```text
 Human
@@ -32,19 +34,19 @@ Transport
 tmux
 ```
 
-MCPとCLIは、同じ通信機能にアクセスするための異なるインターフェースと位置付ける。
+MCP and the CLI provide two interfaces to the same messaging functionality.
 
-## 3. CLI仕様
+## 3. CLI specification
 
-### 3.1 エージェント一覧
+### 3.1 List agents
 
 ```sh
 agentctl --config config.json list
 ```
 
-登録済みエージェントの一覧を表示する。
+Display all registered agents.
 
-出力例：
+Example output
 
 ```text
 ID          TRANSPORT    AVAILABLE
@@ -52,38 +54,38 @@ claude      tmux         yes
 codex       tmux         yes
 ```
 
-AVAILABLEは既存のMCPツール `list_agents` と同じ意味とする。
+`AVAILABLE` has the same meaning as in the existing MCP tool `list_agents`.
 
-受信準備や直接送信の安全性を保証するものではない。
+It guarantees neither recipient readiness nor safe direct delivery.
 
-### 3.2 個別送信
+### 3.2 Send to one agent
 
 ```sh
-agentctl --config config.json send claude "設計案を作成してください"
+agentctl --config config.json send claude "Please draft a design proposal."
 ```
 
 ```sh
-agentctl --config config.json send codex "設計案をレビューしてください"
+agentctl --config config.json send codex "Please review the design proposal."
 ```
 
-出力例：
+Example output
 
 ```text
 claude: submitted
 message_id: 019...
 ```
 
-`submitted` の意味は既存のMCPツール `send_message` と同じとする。
+`submitted` has the same meaning as in the existing MCP tool `send_message`.
 
-### 3.3 一斉送信
+### 3.3 Broadcast
 
 ```sh
-agentctl --config config.json send --all "共同で設計方針を検討してください"
+agentctl --config config.json send --all "Please discuss the design approach together."
 ```
 
-登録されている全エージェントに対し、同じメッセージを送信する。
+Send the same message to every registered agent.
 
-出力例：
+Example output
 
 ```text
 claude: submitted
@@ -93,25 +95,25 @@ Submitted: 2
 Failed: 0
 ```
 
-一斉送信は並列処理ではなく、エージェントIDの昇順で順次配送する。
+Deliver sequentially in ascending agent ID order.
 
-一斉送信は原子的な操作ではない。全宛先での送信成功を保証しない。
+Broadcasts are non-atomic. Delivery may succeed for only some destinations.
 
-### 3.4 ヘルプ
+### 3.4 Help
 
 ```sh
 agentctl --help
 ```
 
-### 3.5 設定ファイル
+### 3.5 Configuration file
 
-`--config` で設定ファイルを指定する。
+Use `--config` to specify the configuration file.
 
-省略時はカレントディレクトリの `config.json` を使用する。
+If omitted, use `config.json` in the current directory.
 
-## 4. 設定ファイル
+## 4. Configuration file
 
-既存のagent-mcpの設定ファイルをそのまま利用する。
+Reuse the existing agent-mcp configuration file as is.
 
 ```json
 {
@@ -133,68 +135,68 @@ agentctl --help
 }
 ```
 
-agentctl専用の設定ファイルは追加しない。
+Do not add a separate configuration file for `agentctl`.
 
-既存の設定ファイルとの互換性を維持する。
+Maintain compatibility with existing configuration files.
 
-## 5. 送信者の扱い
+## 5. Sender identity
 
-agentctlから送信する場合、送信者IDは `human` とする。
+Use `human` as the sender ID for messages sent via `agentctl`.
 
-ユーザーから送信者IDを指定するオプションは提供しない。
+Provide no option to specify a sender ID.
 
-`human` は人間向けCLIの論理的な送信元を示す予約IDとし、通常の配送先として登録できないようにする。
+Reserve `human` for the logical sender of CLI messages and prohibit registering it as a destination.
 
-送信者の識別はログにも反映する。
+Include the sender ID in logs.
 
-ただし、agentctlの実行者が実際に人間であることを認証する仕組みではない。実行権限はOSなどの外部の権限管理に委ねる。
+This ID does not authenticate the operator as human. Rely on external controls such as OS permissions to restrict execution.
 
-## 6. 設計方針
+## 6. Design principles
 
-### 6.1 共通処理の再利用
+### 6.1 Reuse shared logic
 
-以下の既存処理を再利用する。
+Reuse the following existing functionality.
 
-- 設定ファイルの読み込み
-- エージェントの登録情報管理
-- 配送先の解決
-- メッセージ検証
-- 送信許可の確認
-- メッセージIDの発行
-- ログ記録
-- Transportインターフェース
+- Configuration loading
+- Agent registration management
+- Destination resolution
+- Message validation
+- Send permission checks
+- Message ID generation
+- Logging
+- The Transport interface
 - TmuxTransport
-- `submit_delay_ms` による待機処理
+- Delays configured by `submit_delay_ms`
 
-MCPのツールハンドラーに共通処理が含まれている場合は、必要最小限のリファクタリングを行い、MCPとCLIの双方から呼び出せるようにする。
+If MCP tool handlers contain shared logic, refactor only as needed to make it accessible to both MCP and the CLI.
 
-MCPのハンドラーをCLIから直接呼び出す構造にはしない。
+Do not call MCP handlers directly from the CLI.
 
-### 6.2 権限境界
+### 6.2 Permission boundaries
 
-agentctlは既存のメッセージ送信機能を利用する別のインターフェースであり、既存の制約を回避するための機能ではない。
+`agentctl` exposes the existing messaging functionality through another interface. It must preserve all existing restrictions.
 
-人間向けCLIであっても、既存のメッセージ送信条件を緩和しない。
+Keep all send requirements in force for human operators.
 
-`direct_send_confirmed` が無効な配送先には送信しない。
+Never send to destinations where `direct_send_confirmed` is disabled.
 
-実験時は管理者が受信側の入力状態を確認した上で使用する。
+During experiments, an administrator must check the recipient's input state before use.
 
-## 7. 一斉送信の仕様
+## 7. Broadcast behavior
 
-一斉送信には以下の条件を適用する。
+Apply these rules to broadcasts.
 
-1. 登録済みエージェントのみを対象とする。
-2. エージェントIDの昇順に送信する。
-3. 配送開始前に全宛先のメッセージ検証と送信許可を確認する。
-4. 送信直前にも既存の配送条件を確認する。
-5. エージェント固有の `submit_delay_ms` を適用する。
-6. 実行中に送信エラーが発生した場合は、その時点で処理を停止する。
-7. 成功済み、失敗、未送信の宛先を区別して報告する。
-8. 送信済みメッセージの取り消しは行わない。
-9. 自動再送は行わない。
+1. Target registered agents only.
+2. Send in ascending agent ID order.
+3. Validate the message and check send permissions for every destination before starting delivery.
+4. Recheck existing delivery conditions immediately before each send.
+5. Apply each agent's `submit_delay_ms`.
+6. Stop immediately on the first send error.
+7. Report successful, failed, and unattempted destinations separately.
+8. Do not roll back messages already sent.
+9. Never retry automatically.
 
-途中で失敗した場合の出力例：
+Example output after a partial failure
 
 ```text
 claude: submitted
@@ -206,32 +208,32 @@ Failed: 1
 Not attempted: 1
 ```
 
-## 8. 不変条件
+## 8. Invariants
 
-既存のagent-mcpの不変条件を維持し、以下を追加する。
+Preserve the existing agent-mcp invariants and add the following.
 
-- MCPとCLIでメッセージ検証の結果が異ならない。
-- MCPとCLIで配送先ごとの設定が異ならない。
-- CLIから任意のtmuxコマンドを実行できない。
-- 一斉送信で同じ宛先に重複送信しない。
-- 送信者IDをCLIの入力から変更できない。
-- 全宛先の送信が成功していない場合、一斉送信全体を成功として報告しない。
+- MCP and the CLI produce identical message validation results.
+- MCP and the CLI use identical per-destination settings.
+- The CLI cannot execute arbitrary tmux commands.
+- A broadcast never sends twice to the same destination.
+- CLI input cannot override the sender ID.
+- Report broadcast success only if every send succeeds.
 
-## 9. 終了ステータス
+## 9. Exit status
 
-UNIXのCLIツールとして終了ステータスを定義する。
+Use the following UNIX CLI exit codes.
 
-| 終了コード | 意味 |
+| Exit code | Meaning |
 |---|---|
-| 0 | 指定した処理が全て成功 |
-| 1 | 実行時エラー、一部送信失敗、キャンセル |
-| 2 | コマンド引数または利用方法の誤り |
+| 0 | All requested operations succeeded |
+| 1 | Runtime error, partial delivery failure, or cancellation |
+| 2 | Invalid arguments or usage |
 
-成功結果は標準出力、エラーや診断情報は標準エラー出力に出力する。
+Write successful results to stdout and errors and diagnostics to stderr.
 
-## 10. ディレクトリ構成
+## 10. Directory layout
 
-既存の構成を維持し、以下を追加する。
+Keep the existing layout and make the following additions.
 
 ```text
 agent-mcp/
@@ -248,86 +250,86 @@ agent-mcp/
 └── go.mod
 ```
 
-CLIの処理を分離する必要がある場合は、適切なinternalパッケージを追加してよい。
+Add an appropriate internal package if needed to isolate CLI logic.
 
-既存の実装を確認し、不必要なディレクトリや抽象化を追加しないこと。
+Review the current implementation and avoid unnecessary directories or abstractions.
 
-## 11. ビルド
+## 11. Build
 
-Makefileを更新し、以下のコマンドで両方の実行ファイルをビルドできるようにする。
+Update the Makefile to build both executables with the following command.
 
 ```sh
 make build
 ```
 
-生成物：
+Build outputs
 
 ```text
 bin/agent-mcp
 bin/agentctl
 ```
 
-既存のagent-mcpのビルド方法および動作は変更しない。
+Preserve the existing build procedure and behavior of agent-mcp.
 
-## 12. テスト
+## 12. Tests
 
-以下のテストを追加する。
+Add tests for the following cases.
 
-- エージェント一覧の取得
-- 正常な個別送信
-- 未登録エージェントへの送信拒否
-- 未許可エージェントへの送信拒否
-- 空メッセージの拒否
-- 最大メッセージ長の検証
-- 改行および制御文字の拒否
-- 送信者IDが `human` に固定されること
-- 一斉送信の配送順序
-- 一斉送信時の重複配送の防止
-- 配送先ごとの待機時間の適用
-- 一斉送信開始前の検証失敗時に一件も配送されないこと
-- 一部失敗時の結果表示と終了ステータス
-- 不正なコマンド引数の検証
+- Listing agents
+- Successful delivery to one agent
+- Rejection of unregistered recipients
+- Rejection of unauthorized recipients
+- Rejection of empty messages
+- Maximum message length validation
+- Rejection of newlines and control characters
+- Fixed sender ID of `human`
+- Broadcast delivery order
+- Prevention of duplicate broadcast deliveries
+- Per-destination delays
+- Zero deliveries when validation fails before a broadcast
+- Results and exit status after partial failure
+- Invalid command arguments
 
-既存のMCPツールおよびTmuxTransportのテストが全て成功することも確認する。
+Verify that all existing MCP tool and TmuxTransport tests still pass.
 
-## 13. ドキュメント
+## 13. Documentation
 
-READMEにagentctlの利用方法を追記する。
+Document how to use `agentctl` in the README.
 
-以下の使用例を含める。
+Include these examples.
 
 ```sh
 bin/agentctl list
-bin/agentctl send claude "設計案を作成してください"
-bin/agentctl send codex "設計案をレビューしてください"
-bin/agentctl send --all "共同で検討してください"
+bin/agentctl send claude "Please draft a design proposal."
+bin/agentctl send codex "Please review the design proposal."
+bin/agentctl send --all "Please discuss this together."
 ```
 
-一斉送信の非原子性、受信状態の制限、送信エラー時の扱いも記載する。
+Explain non-atomic broadcasts, the limits of readiness checks, and how send errors are handled.
 
-## 14. 開発対象外
+## 14. Out of scope
 
-今回は以下の機能を追加しない。
+Exclude the following features from this change.
 
-- エージェントの起動・終了
-- 対話型REPL
+- Starting and stopping agents
+- Interactive REPL
 - GUI
-- メッセージ履歴の永続化
-- メッセージキュー
-- 自動再送
-- グループ管理
-- MCPツールとしての一斉送信
-- 新しい通信プロトコル
+- Persistent message history
+- Message queues
+- Automatic retries
+- Group management
+- Broadcasting through an MCP tool
+- New communication protocols
 
-## 15. 完了条件
+## 15. Acceptance criteria
 
-- agentctlがビルドできる。
-- 個別送信と一斉送信が実行できる。
-- 既存の設定ファイルを共用できる。
-- 既存のMCP機能に影響がない。
-- 全テストが成功する。
-- READMEに使用方法と制約が記載されている。
+- `agentctl` builds successfully.
+- Individual sends and broadcasts work.
+- Both interfaces can share the existing configuration file.
+- Existing MCP functionality remains unaffected.
+- All tests pass.
+- The README documents usage and limitations.
 
-実装前に既存コードを調査し、必要最小限の変更で実現すること。
+Inspect the existing code before implementation and keep changes to the minimum necessary.
 
-作業完了後、変更内容、テスト結果、設計上の判断、残っている制約を報告すること。
+After completion, report changes, test results, design decisions, and remaining limitations.

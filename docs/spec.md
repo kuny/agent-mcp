@@ -1,24 +1,26 @@
-# エージェント間通信MCPサーバーの開発
+# MCP server for inter-agent communication
 
-## 1. 目的
+[日本語](spec.ja.md)
 
-Claude Code、Codex CLIなどのAIエージェントが、相互にメッセージを送信するためのMCPサーバーを開発する。
+## 1. Purpose
 
-既存のAIエージェントに通信能力を提供することを目的とし、AIエージェントそのものやマルチエージェントフレームワークは開発しない。
+Build an MCP server that lets AI agents such as Claude Code and Codex CLI send messages to each other.
 
-## 2. 基本方針
+Provide communication capabilities for existing agents. Developing agents or a multi-agent framework is outside the scope of this project.
 
-- 実装言語はGoとする。
-- MCPのトランスポートはstdioとする。
-- 既存のAIエージェントを利用する。
-- 初期のメッセージ配送方式にはtmuxを使用する。
-- MCPインターフェースとメッセージ配送方式を分離する。
-- GUIは提供しない。
-- LLM APIは使用しない。
-- 必要最小限の機能から開発する。
-- MCP SDKは公式のGo SDKを優先し、現行の仕様と互換性を確認する。
+## 2. Design principles
 
-## 3. システム構成
+- Implement the server in Go.
+- Use stdio for MCP transport.
+- Use existing AI agents.
+- Use tmux for initial message delivery.
+- Separate the MCP interface from the delivery mechanism.
+- Provide no GUI.
+- Do not use LLM APIs.
+- Start with the minimum necessary features.
+- Prefer the official Go SDK for MCP and verify compatibility with the current specification.
+
+## 3. Architecture
 
 ```text
 Claude Code
@@ -35,23 +37,23 @@ Tmux Transport
 Codex CLI
 ```
 
-Claude CodeとCodex CLIは、それぞれ独立したtmuxセッションで起動されていることを前提とする。
+Assume Claude Code and Codex CLI are already running in separate tmux sessions.
 
-MCPサーバーはエージェントの起動、終了、ライフサイクル管理を行わない。
+The MCP server does not start, stop, or otherwise manage agent lifecycles.
 
-## 4. MCPツール
+## 4. MCP tools
 
 ### 4.1 list_agents
 
-通信可能なエージェントの一覧を取得する。
+List agents available for communication.
 
-入力：
+Input
 
 ```json
 {}
 ```
 
-出力例：
+Example output
 
 ```json
 {
@@ -68,22 +70,22 @@ MCPサーバーはエージェントの起動、終了、ライフサイクル�
 }
 ```
 
-`available` は登録された配送先が存在することを示す。エージェントが応答可能な状態であることは保証しない。
+`available` indicates that the registered destination exists. The agent may still be unable to respond.
 
 ### 4.2 send_message
 
-指定されたエージェントにメッセージを送信する。
+Send a message to the specified agent.
 
-入力：
+Input
 
 ```json
 {
   "recipient": "claude",
-  "message": "設計案をレビューしてください。"
+  "message": "Please review the design proposal."
 }
 ```
 
-出力例：
+Example output
 
 ```json
 {
@@ -92,13 +94,13 @@ MCPサーバーはエージェントの起動、終了、ライフサイクル�
 }
 ```
 
-`submitted` は配送処理が正常に実行された状態を示す。受信側がメッセージを理解したことや、処理を開始したことは保証しない。
+`submitted` indicates that the delivery operation succeeded. It does not guarantee that the recipient understood the message or started processing it.
 
-送信者はMCPサーバーの起動設定から決定し、ツールの引数として受け付けない。
+Determine the sender from the MCP server's startup configuration. Do not accept a sender argument in the tool.
 
-## 5. 設定ファイル
+## 5. Configuration file
 
-通信可能なエージェントを設定ファイルで管理する。
+Manage the agents that can communicate through the configuration file.
 
 ```json
 {
@@ -115,23 +117,23 @@ MCPサーバーはエージェントの起動、終了、ライフサイクル�
 }
 ```
 
-初期実装では、1セッションにつき1ペインを原則とする。
+The initial implementation assumes one pane per session.
 
-送信者はMCPサーバーの起動引数で指定する。
+Specify the sender in the MCP server's startup arguments.
 
 ```sh
 agent-mcp --config config.json --agent-id codex
 ```
 
-設定ファイルは管理者が管理するものとし、エージェントから登録情報を変更する機能は提供しない。
+An administrator manages the configuration file. Agents cannot change registrations through the server.
 
-送信者ごとに別のMCPサーバープロセスが起動する可能性があることを考慮する。
+Allow for a separate MCP server process per sender.
 
-## 6. Transportインターフェース
+## 6. Transport interface
 
-MCPツールの実装からtmuxの詳細を分離する。
+Keep tmux details separate from MCP tool implementations.
 
-概念的なインターフェース：
+Conceptual interface
 
 ```go
 type Transport interface {
@@ -141,71 +143,71 @@ type Transport interface {
 }
 ```
 
-具体的な引数や型は、不変条件を実装しやすい形に調整してよい。
+Adjust concrete arguments and types as needed to enforce the invariants.
 
-将来的に次のような配送方式を追加できる構造にする。
+Allow for future delivery mechanisms such as the following.
 
 - TmuxTransport
 - SocketTransport
 - FileTransport
 - QueueTransport
 
-初期実装ではTmuxTransportのみを実装する。
+Implement only `TmuxTransport` initially.
 
-## 7. tmuxによる配送
+## 7. Delivery via tmux
 
-メッセージの入力にはtmuxの `send-keys -l` を利用する。
+Use tmux `send-keys -l` to enter message text.
 
-- エージェントIDから配送先を解決する。
-- セッション名の部分一致を許可しない。
-- 配送先のペインを一意に特定する。
-- 文字列の入力とEnterキーの送信を区別する。
-- Goの `os/exec` を使用する。
-- シェルを経由してコマンドを実行しない。
-- 任意のtmuxコマンドをMCPから実行する機能は提供しない。
-- 初期実装では改行、ESC、その他の制御文字を含むメッセージを拒否する。
+- Resolve the destination from the agent ID.
+- Require an exact session name match.
+- Identify a unique destination pane.
+- Send text and Enter separately.
+- Use Go's `os/exec`.
+- Never execute commands through a shell.
+- Do not expose arbitrary tmux commands through MCP.
+- Initially reject messages containing newlines, ESC, or other control characters.
 
-tmuxによる直接入力では、受信側が処理中、シェル操作中、承認待ちなどの状態にある可能性がある。
+When tmux injects input directly, the recipient may be busy, using a shell, or waiting for approval.
 
-そのため、直接配送は実験用の明示的な設定とし、管理者が受信可能な状態を確認した配送先にのみ実行すること。
+Make direct delivery an explicit experimental opt-in. Send only to destinations an administrator has confirmed are ready.
 
-受信状態の完全な検証はtmuxだけでは保証できないため、その制限をREADMEに記載する。無人運転に適した安全なメッセージ配送を保証するものとして扱わない。
+Document in the README that tmux alone cannot fully verify readiness. Do not assume direct delivery is safe for unattended operation.
 
-送信失敗時に自動的な再送は行わない。
+Never retry failed sends automatically.
 
-## 8. 不変条件
+## 8. Invariants
 
-以下の条件を満たすこと。
+Enforce all of the following.
 
-1. 未登録のエージェントにはメッセージを送信できない。
-2. エージェントIDの部分一致による配送を行わない。
-3. 自分自身へのメッセージ送信を禁止する。
-4. 空のメッセージを送信できない。
-5. 制御文字を含むメッセージを送信できない。
-6. 設定された最大メッセージ長を超える送信を禁止する。
-7. ツールの入力から任意のシェルコマンドやtmuxコマンドを実行できない。
-8. メッセージ送信からエージェントの起動、終了、登録変更を行えない。
-9. 受信準備が確認されていない配送先への直接送信を禁止する。
-10. エラーが発生した場合、成功として報告しない。
+1. Reject messages to unregistered agents.
+2. Never deliver on a partial agent ID match.
+3. Reject messages to the sender itself.
+4. Reject empty messages.
+5. Reject messages containing control characters.
+6. Reject messages exceeding the configured maximum length.
+7. Tool input cannot execute arbitrary shell or tmux commands.
+8. Sending a message cannot start or stop agents or change registrations.
+9. Prohibit direct sends to destinations whose readiness has not been confirmed.
+10. Never report an error as success.
 
-なお、起動引数による送信者の識別は、単独では強固な認証機構ではない。設定や起動環境を管理者が保護することを前提とする。
+Startup arguments alone do not provide strong sender authentication. An administrator must protect the configuration and startup environment.
 
-## 9. ログ
+## 9. Logging
 
-通信イベントを記録する。
+Record these fields for communication events.
 
-- メッセージID
-- 送信者
-- 受信者
-- 送信日時
-- メッセージ長
-- 処理結果
+- Message ID
+- Sender
+- Recipient
+- Send timestamp
+- Message length
+- Result
 
-メッセージ本文のログ出力はデフォルトで無効とする。
+Disable message body logging by default.
 
-stdio方式のMCP通信を壊さないように、通常のログを標準出力へ出力してはならない。
+Keep ordinary logs off stdout to avoid disrupting MCP communication over stdio.
 
-## 10. ディレクトリ構成案
+## 10. Proposed directory layout
 
 ```text
 agent-mcp/
@@ -229,60 +231,60 @@ agent-mcp/
 └── LICENSE
 ```
 
-過剰な抽象化は避け、実装規模に応じて構成を簡略化してよい。
+Avoid excessive abstraction. Simplify the layout to suit the size of the implementation.
 
-## 11. テスト
+## 11. Tests
 
-### 単体テスト
+### Unit tests
 
-- 正常なエージェント登録
-- 未登録エージェントへの送信拒否
-- 部分一致による配送の拒否
-- 自分自身への送信拒否
-- 空メッセージの拒否
-- メッセージ長の検証
-- 制御文字の拒否
-- 配送エラーの処理
-- 許可されていない配送先への送信拒否
-- コマンド引数の安全性
+- Successful agent registration
+- Rejection of unregistered recipients
+- Rejection of partial matches
+- Rejection of messages to self
+- Rejection of empty messages
+- Message length validation
+- Rejection of control characters
+- Delivery error handling
+- Rejection of unauthorized destinations
+- Safe command arguments
 
-### 結合テスト
+### Integration tests
 
-実際のtmuxを使ったテストを用意する。
+Test with real tmux.
 
-テスト専用のtmuxサーバーまたはソケットを使用し、ユーザーが稼働させている既存のtmuxセッションに影響を与えないこと。
+Use a dedicated tmux server or socket to avoid affecting the user's existing sessions.
 
-実際のClaude CodeおよびCodex CLIを起動せず、ダミーの受信プログラムで配送動作を検証できるようにする。
+Verify delivery with a dummy receiver without launching Claude Code or Codex CLI.
 
-## 12. 今回の開発対象外
+## 12. Out of scope
 
-以下は初期実装に含めない。
+Exclude the following from the initial implementation.
 
-- AIの起動、終了、プロセス管理
-- タスクスケジューリング
-- 自律的な議論の管理
-- メッセージの永続化
-- 自動返信
-- 自動再送
-- エージェント間の合意形成
+- Starting, stopping, or managing AI processes
+- Task scheduling
+- Managing autonomous discussions
+- Message persistence
+- Automatic replies
+- Automatic retries
+- Consensus among agents
 - Web UI
-- 分散システム化
+- Distributed operation
 
-将来的にはメッセージキューと `receive_messages` を追加し、受信側が自分の都合のよいタイミングでメッセージを取得できる方式を検討する。
+In the future, consider adding a message queue and `receive_messages` so recipients can retrieve messages when ready.
 
-## 13. 開発手順
+## 13. Development steps
 
-1. 要件と不変条件を確認する。
-2. アーキテクチャとディレクトリ構成を設計する。
-3. TransportとMCPの責務を分離する。
-4. 最小限の実装を行う。
-5. 単体テストを作成する。
-6. tmuxを使用した結合テストを作成する。
-7. 全テストを実行する。
-8. Claude CodeおよびCodex CLIへのMCP登録方法をREADMEに記載する。
+1. Review requirements and invariants.
+2. Design the architecture and directory layout.
+3. Separate Transport and MCP responsibilities.
+4. Implement the minimum required features.
+5. Write unit tests.
+6. Write integration tests using tmux.
+7. Run all tests.
+8. Document MCP registration for Claude Code and Codex CLI in the README.
 
-不明点や設計上の矛盾がある場合は、独断で機能を追加せず、実装前に確認すること。
+Resolve ambiguities or design conflicts before implementation. Do not add features unilaterally.
 
-特に、エージェントのサンドボックスを無効化することを利用条件にしない。MCPサーバーには管理者が明示的に許可した必要最小限の権限を与える。
+Never require users to disable agent sandboxes. Give the MCP server only the minimum permissions explicitly granted by an administrator.
 
-今回の目的は、既存のAIエージェントに安全性を考慮した通信インターフェースを提供することである。多機能なエージェントフレームワークを構築することではない。
+The goal is a safety-conscious communication interface for existing AI agents. A full-featured agent framework is outside the scope of this work.

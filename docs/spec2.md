@@ -1,21 +1,23 @@
-# agent-mcp 修正指示：メッセージ入力後の送信待機時間
+# agent-mcp fix for the delay between text entry and submission
 
-## 1. 発生している問題
+[日本語](spec2.ja.md)
 
-Claude CodeからCodex CLIにメッセージを送信した際、メッセージ本文は入力欄に正常に入力されるが、Enterが送信操作として認識されず、改行として処理される場合がある。
+## 1. Problem
 
-その結果、メッセージが入力欄に残り、Codexによる処理が開始されない。
+When Claude Code sends a message to Codex CLI, the text appears correctly in the input field, but Codex sometimes interprets Enter as a newline instead of submitting the message.
 
-原因として、Codex CLIのPaste Burst Detectionにより、本文の入力直後のEnterがペースト内容の一部として扱われている可能性がある。
+The message stays in the input field and Codex never starts processing it.
 
-## 2. 修正方針
+Codex CLI's Paste Burst Detection may treat Enter immediately after text entry as part of the pasted content.
 
-TmuxTransportにおいて、次の2つの操作の間に設定可能な待機時間を設ける。
+## 2. Proposed fix
 
-1. `tmux send-keys -l` によるメッセージ本文の入力
-2. `tmux send-keys Enter` によるメッセージの確定
+Introduce a configurable delay in `TmuxTransport` between these operations.
 
-概念的には以下の処理に相当する。
+1. Enter the message body with `tmux send-keys -l`.
+2. Submit the message with `tmux send-keys Enter`.
+
+The following illustrates the intended sequence.
 
 ```sh
 tmux send-keys -t "$pane" -l -- "$message"
@@ -23,11 +25,11 @@ sleep 0.5
 tmux send-keys -t "$pane" Enter
 ```
 
-実装は既存の方針に従い、Goで行うこと。シェルスクリプトを経由しない。
+Follow the existing implementation approach. Use Go and avoid shell scripts.
 
-## 3. 設定項目の追加
+## 3. New configuration setting
 
-エージェントごとの設定に `submit_delay_ms` を追加する。
+Add `submit_delay_ms` to each agent's configuration.
 
 ```json
 {
@@ -49,68 +51,68 @@ tmux send-keys -t "$pane" Enter
 }
 ```
 
-### 設定仕様
+### Configuration rules
 
-- 単位はミリ秒とする。
-- 省略時のデフォルト値は0とする。
-- 0以上の整数のみを許可する。
-- 異常に長い待機を防ぐため、最大値は10000とする。
-- 既存の設定ファイルとの後方互換性を維持する。
-- CodexとClaudeの名称によるハードコードは行わない。
-- この設定はTmuxTransport固有の設定として扱う。
+- Measure the delay in milliseconds.
+- Default to 0 when omitted.
+- Accept only nonnegative integers.
+- Cap the value at 10000 to prevent excessive waits.
+- Preserve compatibility with existing configuration files.
+- Do not hard-code behavior based on the names Codex or Claude.
+- Keep this setting specific to `TmuxTransport`.
 
-500ミリ秒は実験用の初期値であり、Codexの入力確定を保証する値ではない。
+A delay of 500 ms is an experimental starting point. It does not guarantee submission in Codex.
 
-## 4. 実装上の注意点
+## 4. Implementation requirements
 
-- 待機処理はコンテキストのキャンセルに対応すること。
-- 本文入力に失敗した場合、Enterを送信しないこと。
-- 待機中にキャンセルされた場合、Enterを送信しないこと。
-- 待機後も、本文入力時と同じ配送先ペインに送信すること。
-- Enter送信前に配送先ペインの存在と既存の配送条件を可能な範囲で再確認すること。
-- 配送先が変更または消失していた場合は、Enterを送信しないこと。
-- 自動再送や追加のEnter送信は行わないこと。
-- 待機処理によって受信側の状態を保証できるとはみなさないこと。
+- Support context cancellation during the wait.
+- Skip Enter if text entry fails.
+- Skip Enter if cancellation occurs during the wait.
+- After waiting, target the same pane that received the text.
+- Before sending Enter, recheck pane existence and existing delivery conditions as far as possible.
+- Skip Enter if the destination changed or disappeared.
+- Never retry automatically or send extra Enter keystrokes.
+- Do not assume the delay guarantees recipient readiness.
 
-異常終了時には、入力済みのメッセージが受信側の入力欄に残る可能性があることを考慮する。
+Account for the possibility that a failure leaves text in the recipient's input field.
 
-## 5. 維持すべきインターフェース
+## 5. Interface compatibility
 
-以下のMCPツールの入力および出力仕様は変更しない。
+Keep the input and output contracts of these MCP tools unchanged.
 
 - `list_agents`
 - `send_message`
 
-既存の不変条件、送信許可、メッセージ長制限、改行・制御文字の拒否も維持する。
+Preserve existing invariants, send permissions, message length limits, and rejection of newlines and control characters.
 
-今回の修正は通信プロトコルの変更ではなく、TmuxTransportの配送処理の改善である。
+Limit the change to delivery in `TmuxTransport`. Keep the communication protocol unchanged.
 
-## 6. テスト
+## 6. Tests
 
-以下のテストを追加する。
+Add tests for the following behavior.
 
-- 設定省略時にデフォルト値が0になること。
-- 待機時間0が許可されること。
-- 待機時間500が許可されること。
-- 負数および上限超過が拒否されること。
-- 本文入力とEnter送信の間に指定された待機処理が行われること。
-- 本文入力失敗時にEnterが送信されないこと。
-- 待機中のコンテキストキャンセルによってEnter送信が中止されること。
-- 配送先ペインが消失した場合にEnterが送信されないこと。
-- 既存の設定ファイルとテストが引き続き正常に動作すること。
+- Omitting the setting defaults to 0.
+- A delay of 0 is valid.
+- A delay of 500 is valid.
+- Negative values and values above the limit are rejected.
+- The configured delay occurs between entering text and sending Enter.
+- A text entry failure prevents Enter.
+- Context cancellation during the wait prevents Enter.
+- A disappearing destination pane prevents Enter.
+- Existing configuration files and tests continue to work.
 
-単体テストでは、可能な限り実時間の待機に依存しない検証方法を採用する。
+Avoid relying on real elapsed time in unit tests wherever possible.
 
-## 7. ドキュメント
+## 7. Documentation
 
-READMEおよび設定ファイルのサンプルを更新する。
+Update the README and sample configuration file.
 
-Codex CLIでEnterが改行として処理される場合の対処方法として、`submit_delay_ms` の設定例を記載する。
+Include a `submit_delay_ms` example for cases where Codex CLI interprets Enter as a newline.
 
-## 8. 作業範囲
+## 8. Scope
 
-今回は待機時間の設定と配送処理の修正だけを行う。
+Limit this work to delay configuration and the delivery fix.
 
-新しいMCPツール、通信プロトコル、メッセージキュー、自動再送機能などは追加しない。
+Do not add MCP tools, protocols, message queues, or automatic retries.
 
-修正完了後、全テストを実行し、変更内容、検証結果、残っている制約を報告すること。
+After the fix, run all tests and report the changes, verification results, and remaining limitations.

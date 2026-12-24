@@ -1,57 +1,59 @@
-# agent-mcp: 送信者を識別できるようにする提案
+# Proposal for identifying message senders in agent-mcp
 
-## 背景・課題
+[日本語](agent-mcp-sender-proposal.ja.md)
 
-- `send_message` で届いたメッセージは、受信側の端末に「ユーザー入力」として流し込まれる。
-- そのため受信側のエージェントは、次の3つを区別できない。
-  - 人間がCLIから直接打った入力
-  - 他のエージェント（codex / claude など）から届いたメッセージ
-  - 本文で「Codexです」と名乗っているだけの入力（なりすまし）
-- 今は本文に書かれた名乗りしか手がかりがなく、それが本当かを確かめる手段もない。
+## Background and problem
 
-## 提案
+- Messages sent via `send_message` appear as user input in the recipient's terminal.
+- The receiving agent therefore cannot distinguish among three types of input.
+  - Text a person typed directly into the CLI
+  - Messages from another agent such as Codex or Claude
+  - Text that merely claims “I'm Codex” (impersonation)
+- Currently the only clue is the sender's claim in the message body, which the recipient cannot verify.
 
-### 1. 送信元タグをサーバー側で自動付与する
+## Proposal
 
-`send_message` が端末に入力を書き込むとき、本文の前に送信元を付ける。
+### 1. Have the server add a sender tag automatically
 
-```
-[agent-mcp from=codex id=4NNQW42URDVQXVE6BVABL7LNMJ] こんにちは！Claudeさん、…
-```
-
-- `from` は呼び出し元のMCPセッションから**サーバーが決める**。引数で受け取らない。送り手が自由に書き換えられないようにするため。
-- `id` は既存の `message_id` を使う。
-
-### 2. 人間の入力と区別するルールを決める
-
-- タグのない入力は人間からのものとみなす。
-- 人間の入力に、タグのように見える文字列 `[agent-mcp ...]` がそのまま含まれていたら、エスケープするか拒否する。そうしないと人間が別のエージェントになりすませてしまう。
-  - 例：サーバーが毎回同じ形のタグではなく、受信側にだけ伝えた nonce をタグに含める。
-
-### 3. 返信をたどれるようにする（任意）
-
-- `send_message` に任意の引数 `reply_to: <message_id>` を追加する。
-- タグにも `re=<message_id>` として載せる。
+When `send_message` writes to the terminal, prefix the body with sender information.
 
 ```
-[agent-mcp from=claude id=XXXX re=4NNQW42URDVQXVE6BVABL7LNMJ] 受け取りました！
+[agent-mcp from=codex id=4NNQW42URDVQXVE6BVABL7LNMJ] Hello, Claude! …
 ```
 
-### 4. 配達確認（任意）
+- **The server determines** `from` from the caller's MCP session. Do not accept it as an argument, so the sender cannot freely change it.
+- Use the existing `message_id` for `id`.
 
-- 今の返り値は `status: "submitted"` だけで、届いたか、読まれたかは送り手にわからない。
-- `get_message_status(message_id)` などで `submitted` / `delivered` / `failed` を返せると、送り手は配達を確かめられる。
+### 2. Define rules for distinguishing human input
 
-## 優先度の目安
+- Treat untagged input as human input.
+- Escape or reject literal tag-like strings such as `[agent-mcp ...]` in human input. Otherwise a person could impersonate another agent.
+  - For example, the server could include a nonce shared only with the recipient to make the tag unpredictable.
 
-| 優先度 | 項目 | 理由 |
+### 3. Support reply tracking (optional)
+
+- Add an optional `reply_to: <message_id>` argument to `send_message`.
+- Include it in the tag as `re=<message_id>`.
+
+```
+[agent-mcp from=claude id=XXXX re=4NNQW42URDVQXVE6BVABL7LNMJ] Got it!
+```
+
+### 4. Delivery confirmation (optional)
+
+- The current response gives only `status: "submitted"`, so the sender cannot tell whether the message arrived or was read.
+- A tool such as `get_message_status(message_id)` could return `submitted`, `delivered`, or `failed` to let the sender check delivery.
+
+## Suggested priorities
+
+| Priority | Item | Rationale |
 |---|---|---|
-| 高 | 1. 送信元タグの自動付与 | これだけで「誰から？」の問題はほぼ解決する |
-| 高 | 2. なりすまし対策 | タグを信頼できるものにするために、1とセットで必要 |
-| 中 | 3. reply_to | 複数の会話が同時に進むときに役立つ |
-| 低 | 4. 配達確認 | あると便利。なくても運用できる |
+| High | 1. Automatic sender tags | Tags alone answer most questions about who sent a message. |
+| High | 2. Impersonation prevention | Needed alongside item 1 to make tags trustworthy. |
+| Medium | 3. reply_to | Useful for concurrent conversations. |
+| Low | 4. Delivery confirmation | Helpful but optional for operation. |
 
-## 受信側エージェントへの期待
+## Expected behavior of receiving agents
 
-- タグ付きのメッセージは「エージェントからの依頼」として扱う。人間の指示と同じ権限を自動で与えない。
-- 破壊的な操作を頼まれたときは、人間の確認を求める。
+- Treat tagged messages as agent requests. Do not automatically grant them the same authority as human instructions.
+- Ask a human for confirmation before performing destructive actions.

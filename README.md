@@ -1,12 +1,14 @@
 # agent-mcp
 
-Claude Code と Codex CLI など、別々の tmux セッションで動くエージェント間で、1 行のメッセージを送る実験用 stdio MCP サーバーです。[仕様書](docs/spec.md) に沿い、エージェントの起動・終了、自動返信、再送、保存は行いません。
+[日本語](README.ja.md)
 
-**直接送信は既定で無効です。** 有効にすると、宛先ペインに本文と Enter が入力されます。シェルが開いていれば本文がコマンドとして実行される危険があり、承認画面では意図しない操作につながります。tmux では受信準備を完全に検証できません。管理者が送信の都度、受信側が空の入力欄で待機していることを確認できる環境でのみ使用してください。無人運転には使えません。
+agent-mcp is an experimental stdio MCP server for sending single-line messages between agents such as Claude Code and Codex CLI running in separate tmux sessions. As described in the [specification](docs/spec.md), it does not start or stop agents, reply automatically, retry delivery, or persist messages.
 
-## ビルドと検証
+**Direct sending is disabled by default.** When enabled, the server types the message into the destination pane and presses Enter. A shell could execute the message as a command, and an approval prompt could trigger an unintended action. tmux cannot fully verify readiness. Use direct sending only where an administrator can confirm before every send that the receiving agent is waiting with an empty input field. Do not use it unattended.
 
-Go 1.25 以上、tmux、make を用意します。Go 1.27.5 と tmux 3.8a で動作確認しました。公式 [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/tree/v1.9.1) v1.9.1 を使用し、stdio では MCP 2025-11-25 の初期化とツール一覧取得を確認しました。
+## Build and test
+
+Install Go 1.25 or later, tmux, and make. The project was tested with Go 1.27.5 and tmux 3.8a. It uses the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/tree/v1.9.1) v1.9.1. Initialization and tool listing were verified over stdio with MCP 2025-11-25.
 
 ```sh
 make build
@@ -14,76 +16,76 @@ make test
 cp configs/example.json config.json
 ```
 
-テストは専用の一時ソケットで tmux を起動し、ダミー受信プログラム tee で本文と改行を検証します。実際の AI は起動しません。tmux がない場合は結合テストをスキップします。実行状況は `go test -v -count=1 ./internal/tmux` で確認できます。
+The tests start tmux on a dedicated temporary socket and use `tee` as a dummy receiver to check the message and newline. They never launch real AI agents. Integration tests are skipped if tmux is unavailable. Run `go test -v -count=1 ./internal/tmux` to see which tests ran.
 
-## 設定と登録
+## Configuration and registration
 
-1. [設定例](configs/example.json) をコピーした config.json で、各 ID に固有の tmux セッション名を指定します。各セッションは全ウィンドウを合わせて 1 ペインにしてください。両プロセスから同じ tmux サーバーに接続できる必要があります。
-2. 下記をリポジトリ直下で実行します。各 CLI が自分の ID で専用の MCP サーバープロセスを起動します。Claude Code の登録は対象プロジェクトで行い、別ディレクトリから登録するときは絶対パスに書き換えてください。
+1. In the `config.json` copied from the [example](configs/example.json), assign each ID a unique tmux session name. Each session must have exactly one pane across all windows. Both processes need access to the same tmux server.
+2. Run the following commands from the repository root. Each CLI starts a dedicated MCP server process with its own ID. Register Claude Code in the target project. Use absolute paths if registering from another directory.
 
 ```sh
 claude mcp add --transport stdio agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --agent-id claude
 codex mcp add agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --agent-id codex
 ```
 
-3. それぞれのセッションで CLI を起動し、まず list_agents で宛先を確認します。
-4. 管理者が受信準備を確認した宛先だけ `direct_send_confirmed` を true にし、送信側の MCP サーバーを再起動します。たとえば Codex から Claude に送る場合は agents.claude の設定を変更します。許可は自動失効しません。終了時は false に戻し、設定を読み込んだ全プロセスを再起動してください。
+3. Start each CLI in its own session and check the destinations with `list_agents`.
+4. Set `direct_send_confirmed` to `true` only for destinations an administrator has confirmed are ready. Restart the sender's MCP server. For example, to send from Codex to Claude, edit `agents.claude`. Permission never expires automatically. When finished, set it back to `false` and restart every process that loaded the configuration.
 
-設定は起動時に読み込みます。`--agent-id` は登録済みの ID を指定します。認証機能はありません。管理者が設定、実行ファイル、起動引数、PATH と tmux ソケットを保護してください。エージェントのサンドボックスは有効のまま、サーバーに必要な設定の読み取り、tmux 実行、専用ソケットへのアクセスだけを許可してください。ソケットへのアクセスは同じ tmux サーバーの他のセッションにも及ぶため、実験用の環境を分離してください。
+The server reads the configuration at startup. Pass a registered ID to `--agent-id`. There is no authentication. Administrators must protect the configuration, executables, startup arguments, `PATH`, and tmux socket. Keep agent sandboxes enabled and grant the server only the access needed to read the configuration, run tmux, and use the dedicated socket. Isolate the test environment because socket access extends to other sessions on the same tmux server.
 
-### Codex CLI で Enter が改行になる場合
+### If Codex CLI treats Enter as a newline
 
-送信側の設定で、宛先の `agents.codex` に `"submit_delay_ms": 500` を追加し、送信側の MCP サーバーを再起動してください。[設定例](configs/example.json) では Codex 宛てに 500 ミリ秒、Claude 宛てに 0 ミリ秒を指定しています。tmux 専用の設定で、0〜10000 の整数を指定できます。省略時は 0 です。500 は試行用の値で、入力確定や受信準備を保証しません。
+Add `"submit_delay_ms": 500` under `agents.codex` in the sender's configuration and restart the sender's MCP server. The [example](configs/example.json) uses 500 ms for Codex and 0 ms for Claude. This tmux-only setting accepts integers from 0 to 10000 and defaults to 0. The 500 ms delay is experimental and guarantees neither submission nor readiness.
 
-本文の入力後に指定時間だけ待ち、同じペインが引き続き配送条件を満たすことを再確認してから Enter を送ります。待機中のキャンセルやペインの変更で中止した場合、本文が入力欄に残ることがあります。自動再送は行いません。次の送信前に入力欄を確認してください。
+After typing the message, the server waits for the configured interval and checks that the same pane still meets the delivery requirements before sending Enter. Cancellation during the wait or a change to the pane may leave text in the input field. There are no automatic retries. Check the field before sending again.
 
-同じ MCP サーバープロセスで同じ宛先への配送が進行中の場合、後続の送信は拒否されます。別プロセスからの入力や、再確認から Enter までの間の状態変化は防げません。
+Each MCP server process rejects further sends to a destination while delivery to it is in progress. It cannot prevent input from other processes or changes between the final check and Enter.
 
-## 人間向け CLI（agentctl）
+## CLI for human operators (agentctl)
 
-`make build` で `bin/agent-mcp` と `bin/agentctl` を生成します。CLI は実行のたびにカレントディレクトリの `config.json` を読み込みます。別の場所を指定する場合は `bin/agentctl --config /path/to/config.json list` のようにコマンドの前に指定します。
+`make build` produces `bin/agent-mcp` and `bin/agentctl`. The CLI reads `config.json` from the current directory on each invocation. To use another file, specify it before the subcommand, as in `bin/agentctl --config /path/to/config.json list`.
 
 ```sh
 bin/agentctl --help
 bin/agentctl list
-bin/agentctl send claude "設計案を作成してください"
-bin/agentctl send codex "設計案をレビューしてください"
-bin/agentctl send --all "共同で検討してください"
+bin/agentctl send claude "Please draft a design proposal."
+bin/agentctl send codex "Please review the design proposal."
+bin/agentctl send --all "Please discuss this together."
 ```
 
-`AVAILABLE` は MCP の `list_agents` と同じ判定です。送信許可や受信準備は保証しません。送信前に対象の全ペインでエージェントが空の入力欄で待機していることを確認してください。`submitted` は tmux への入力成功を示し、エージェントによる受領や処理完了は確認しません。
+`AVAILABLE` uses the same checks as the MCP tool `list_agents`. It guarantees neither permission nor readiness. Before sending, confirm that every target pane has an agent waiting with an empty input field. `submitted` means tmux accepted the input. It does not confirm receipt or completion by the agent.
 
-`--all` は全宛先の本文と送信許可を事前に検証し、違反があれば一件も送りません。検証を通ると ID 昇順に、各宛先の `submit_delay_ms` を適用して順次送信します。**一斉送信は非原子的です。** 最初の配送エラーで停止し、成功（`submitted`）、失敗（`failed`）、未送信（`not_attempted`）を表示します。取り消しも自動再送も行いません。失敗や中断でも本文が残る場合があります。再実行で重複しないよう各ペインを確認してください。
+`--all` validates the message and permissions for every destination before sending anything. If any check fails, no messages are sent. Otherwise, it sends sequentially in ascending ID order, applying each destination's `submit_delay_ms`. **Broadcasts are non-atomic.** Delivery stops at the first error and reports each destination as `submitted`, `failed`, or `not_attempted`. There is no rollback or automatic retry. Text may remain after a failure or interruption. Check each pane before retrying to avoid duplicates.
 
-成功結果は標準出力、エラーと送信ログは標準エラーに出ます。終了コードは全件成功が 0、実行エラー・一部失敗・キャンセルが 1、引数の誤りが 2 です。ログの送信者は `human` 固定です。この ID は予約済みで、設定の `agents` には登録できません。実行者の本人確認は行いません。本文がシェル履歴やプロセス一覧に残る場合があります。
+Successful results go to stdout. Errors and send logs go to stderr. Exit codes are 0 for complete success, 1 for runtime errors, partial failure, or cancellation, and 2 for invalid arguments. Logs always identify the sender as `human`. This reserved ID cannot appear in `agents`. The CLI does not authenticate the operator. Message text may appear in shell history or process listings.
 
-## MCP ツール
+## MCP tools
 
-- `list_agents` に `{}` を渡すと、登録順に関係なく ID 順で一覧を返します。例は `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}` です。available は完全一致するセッションに、終了しておらずコピーモード等にも入っていないペインが 1 つだけあることを示します。送信許可や応答可能性は判定しません。tmux の照会失敗はエラーになります。
-- `send_message` に `{"recipient":"claude","message":"設計案をレビューしてください。"}` を渡すと、成功時に `{"message_id":"…","status":"submitted"}` を返します。submitted は tmux の入力処理が成功したことだけを示します。失敗時にも一部が入力済みの可能性があります。再送前にペインを確認してください。
-- `get_message_status` に `{"message_id":"…"}` を渡すと、この MCP サーバープロセスで直近に配送を試みた 256 件のうち、該当する送信結果（`submitted` または `failed`）を返します。配送失敗時の ID はエラーに含まれます。入力検証で拒否したものは記録しません。再起動で履歴は消えます。
+- Call `list_agents` with `{}` to list agents in ID order regardless of registration order. Example response: `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}`. An agent is `available` if the session name matches exactly and the session has exactly one pane, which is alive and outside copy mode or similar modes. This check does not assess permission or ability to respond. A failed tmux query returns an error.
+- Call `send_message` with `{"recipient":"claude","message":"Please review the design proposal."}`. On success it returns `{"message_id":"…","status":"submitted"}`. This confirms only that tmux processed the input. Even on failure, some text may have been entered. Inspect the pane before retrying.
+- Call `get_message_status` with `{"message_id":"…"}` to look up a result (`submitted` or `failed`) among this MCP server process's last 256 delivery attempts. Delivery errors include the message ID. Validation failures are never recorded. Restarting clears the history.
 
-### 送信元と返信
+### Senders and replies
 
-MCP 経由では起動時の `--agent-id` と発行した ID を本文の前に付けます。送信元は URL クエリ形式でエンコードします。返信時には `send_message` の任意引数 `reply_to` に元のメッセージ ID を指定できます。ID の形式だけを検証し、実在や相手との関係は確認しません。
+For MCP messages, the server prefixes the body with the startup `--agent-id` and a generated message ID. It encodes the sender as a URL query component. To reply, pass the original message ID in the optional `reply_to` argument to `send_message`. The server checks only the ID format. It does not verify that the message exists or involves the other party.
 
 ```text
-[agent-mcp from=codex id=4NNQW42URDVQXVE6BVABL7LNMJ] レビューをお願いします。
-[agent-mcp from=claude id=7NNQW42URDVQXVE6BVABL7LNMJ re=4NNQW42URDVQXVE6BVABL7LNMJ] 確認しました。
+[agent-mcp from=codex id=4NNQW42URDVQXVE6BVABL7LNMJ] Please review this.
+[agent-mcp from=claude id=7NNQW42URDVQXVE6BVABL7LNMJ re=4NNQW42URDVQXVE6BVABL7LNMJ] I've reviewed it.
 ```
 
-`agentctl` はタグなしで送ります。両経路で本文中の `[agent-mcp` を大文字小文字を問わず拒否します。文字数制限とログの文字数はタグを除く本文が対象です。
+`agentctl` sends untagged messages. Both interfaces reject bodies containing `[agent-mcp` in any letter case. Length limits and logged character counts exclude the tag.
 
-**タグは本人確認には使えません。** 端末への直接入力ではタグを偽装できます。タグ付き入力はエージェントからの依頼として扱い、タグの有無だけで人間の承認を判断しないでください。破壊的な操作の前には人間に確認してください。
+**Tags cannot authenticate senders.** Anyone typing directly into the terminal can forge a tag. Treat tagged input as an agent request. Never infer human authorization from the presence or absence of a tag. Ask a human before destructive actions.
 
-未登録・部分一致・自分自身・未許可の宛先、空白のみの本文、改行や制御文字、上限超過は拒否します。全体設定 `max_message_length` は正の整数で、既定値は Unicode コードポイント数で 1000 です。
+The server rejects unregistered or partially matched destinations, self-addressed messages, and destinations without permission. It rejects blank messages, newlines, control characters, and oversized messages. The global `max_message_length` setting accepts positive integers and defaults to 1000 Unicode code points.
 
-送信処理では日時、メッセージ ID、送信者、宛先、文字数、結果を標準エラーに記録します。本文はログに含めません。標準出力は MCP 専用です。受信側の画面や履歴には本文が残る場合があります。
+For each send, the server logs the timestamp, message ID, sender, recipient, character count, and result to stderr. Logs omit message bodies. The server reserves stdout for MCP. Messages may remain visible on the recipient's screen or in its history.
 
-## 実装
+## Implementation
 
-MCP ツール（`internal/server`）と CLI（`cmd/agentctl`）は一覧取得・検証・送信・ログ記録を `internal/delivery` で共有し、Transport インターフェースを通じて `internal/tmux` に配送を委譲します。tmux はシェルを介さず os/exec で呼び出し、ペイン ID を指定して send-keys -l と Enter を別々の tmux コマンドで送ります。
+The MCP tools (`internal/server`) and CLI (`cmd/agentctl`) share listing, validation, sending, and logging through `internal/delivery`. The `Transport` interface delegates delivery to `internal/tmux`, which invokes tmux directly via `os/exec` without a shell. Separate tmux commands target the pane by ID for `send-keys -l` and Enter.
 
-## ライセンス
+## License
 
 [MIT License](LICENSE)
