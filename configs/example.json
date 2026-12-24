@@ -1,7 +1,7 @@
 {
   "max_message_length": 1000,
   "agents": {
-    "claude": {"transport": "tmux", "session": "claude", "direct_send_confirmed": false},
-    "codex": {"transport": "tmux", "session": "codex", "direct_send_confirmed": false}
+    "claude": {"transport": "tmux", "session": "claude", "direct_send_confirmed": false, "submit_delay_ms": 0},
+    "codex": {"transport": "tmux", "session": "codex", "direct_send_confirmed": false, "submit_delay_ms": 500}
   }
 }

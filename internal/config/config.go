@@ -10,10 +10,22 @@ import (
 	"unicode"
 )
 
+type SubmitDelayMS int
+
+func (d *SubmitDelayMS) UnmarshalJSON(data []byte) error {
+	var value *int
+	if err := json.Unmarshal(data, &value); err != nil || value == nil || *value < 0 || *value > 10000 {
+		return errors.New("submit_delay_ms must be an integer between 0 and 10000")
+	}
+	*d = SubmitDelayMS(*value)
+	return nil
+}
+
 type Agent struct {
-	Transport string `json:"transport"`
-	Session   string `json:"session"`
-	Confirmed bool   `json:"direct_send_confirmed"`
+	SubmitDelayMS SubmitDelayMS `json:"submit_delay_ms"`
+	Transport     string        `json:"transport"`
+	Session       string        `json:"session"`
+	Confirmed     bool          `json:"direct_send_confirmed"`
 }
 type Config struct {
 	Agents map[string]Agent `json:"agents"`

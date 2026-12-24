@@ -22,7 +22,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := server.New(cfg, *sender, tmux.Transport{}).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	if err := server.New(cfg, *sender, tmux.New(cfg.Agents)).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
 	}
 }
