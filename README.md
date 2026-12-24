@@ -51,3 +51,7 @@ codex mcp add agent-mcp -- "$PWD/bin/agent-mcp" --config "$PWD/config.json" --ag
 ## 実装
 
 `internal/server` が MCP ツールと送信条件を管理し、Transport インターフェースを通じて `internal/tmux` に配送を委譲します。tmux はシェルを介さず os/exec で呼び出し、ペイン ID を指定して send-keys -l と Enter を別々の tmux コマンドで送ります。
+
+## ライセンス
+
+[MIT License](LICENSE)
