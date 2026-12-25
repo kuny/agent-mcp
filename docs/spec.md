@@ -90,7 +90,8 @@ Example output
 ```json
 {
   "message_id": "019...",
-  "status": "submitted"
+  "status": "submitted",
+  "recording_status": "disabled"
 }
 ```
 
@@ -288,3 +289,15 @@ Resolve ambiguities or design conflicts before implementation. Do not add featur
 Never require users to disable agent sandboxes. Give the MCP server only the minimum permissions explicitly granted by an administrator.
 
 The goal is a safety-conscious communication interface for existing AI agents. A full-featured agent framework is outside the scope of this work.
+
+## Delivery locking and status lookup
+
+On macOS and Linux, run cooperating processes under one OS user with a shared local `/tmp` and PID namespace. MCP and agentctl use flock on a directory per tmux server PID and pane ID under `/tmp/agent-mcp-locks-<UID>` (0700), independent of configuration and recording. Administrators must protect this tree from moves, removal and periodic cleanup during use. Replacing the keep file inside leaves the directory lock intact.
+
+Lock acquisition waits up to three seconds. Failure prevents input. The lock covers destination validation, body input, delay, recheck and Enter. Different panes can proceed concurrently. The OS releases locks on exit, which proves nothing about submission. Human input, unrelated tools and receiver state changes remain possible. Never run unattended. Check readiness each time. There is no automatic clearing or resending of leftover text.
+
+`status` tracks delivery. Validation rejection, cancellation before input and lock failure leave delivery unattempted. After a recorded request, use `not_attempted` (`message.not_attempted`) for no input attempt, `submitted` (`message.sent`) for successful Enter and `failed` (`message.failed`) for an interrupted attempt. Input may already be present after failure.
+
+`recording_status` is `disabled` for recording off, `confirmed` for verified writes and `unconfirmed` otherwise. An unconfirmed `message.requested` prevents both delivery and result recording. A lone request after restart yields `unknown` / `unconfirmed` without inventing an event. Missing requests and query errors produce lookup errors. Recording failures preserve the known delivery status and ID in structured MCP responses and memory.
+
+Use tmux -u with `PID|%pane_number|dead|in_mode|session_name`. Validate the first four fields and compare the entire remaining name exactly. Reject malformed listings before input.

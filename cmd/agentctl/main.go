@@ -87,14 +87,12 @@ func run(ctx context.Context, args []string, out, diag io.Writer) int {
 	default:
 		receipt, err := core.Send(ctx, args[1], args[2])
 		if err != nil {
-			if receipt.Status == "not_attempted" {
-				fmt.Fprintf(diag, "%s: %v\n", args[1], err)
-			} else if receipt.Status == "submitted" {
-				fmt.Fprintf(diag, "%s: submitted message_id=%s: %v\n", args[1], receipt.ID, err)
-			} else {
-				fmt.Fprintf(diag, "%s: failed: %v\n", args[1], err)
-			}
+			report(diag, args[1], receipt, err)
 			return 1
+		}
+		if receipt.RecordingStatus != "disabled" {
+			report(out, args[1], receipt, nil)
+			return 0
 		}
 		fmt.Fprintf(out, "%s: %s\nmessage_id: %s\n", args[1], receipt.Status, receipt.ID)
 	}
@@ -113,40 +111,49 @@ func broadcast(ctx context.Context, core delivery.Service, message string, out, 
 			failures[id] = err
 		}
 	}
-	submitted := 0
-	recordingFailed := false
+	submitted, failed := 0, 0
+	stopped := len(failures) > 0
 	for _, id := range ids {
-		if len(failures) == 0 && !recordingFailed {
-			r, err := core.Send(ctx, id, message)
-			if r.Status == "not_attempted" {
-				recordingFailed = true
-				fmt.Fprintf(diag, "%s: %v\n", id, err)
-				continue
+		if stopped {
+			fmt.Fprintf(diag, "%s: not_attempted", id)
+			if err := failures[id]; err != nil {
+				fmt.Fprintf(diag, ": %v", err)
 			}
-			if err != nil && r.Status == "submitted" {
-				submitted++
-				recordingFailed = true
-				fmt.Fprintf(diag, "%s: submitted message_id=%s: %v\n", id, r.ID, err)
-				continue
-			}
-			if err != nil {
-				failures[id] = err
-			} else {
-				submitted++
-				fmt.Fprintf(out, "%s: submitted\n", id)
-				continue
-			}
+			fmt.Fprintln(diag)
+			continue
 		}
-		if err := failures[id]; err != nil {
-			fmt.Fprintf(diag, "%s: failed: %v\n", id, err)
+		r, err := core.Send(ctx, id, message)
+		switch r.Status {
+		case "submitted":
+			submitted++
+		case "failed":
+			failed++
+		}
+		if err != nil {
+			stopped = true
+			report(diag, id, r, err)
+		} else if r.RecordingStatus == "disabled" {
+			fmt.Fprintf(out, "%s: submitted\n", id)
 		} else {
-			fmt.Fprintf(diag, "%s: not_attempted\n", id)
+			report(out, id, r, nil)
 		}
 	}
-	if len(failures) > 0 || recordingFailed {
-		fmt.Fprintf(diag, "\nSubmitted: %d\nFailed: %d\nNot attempted: %d\n", submitted, len(failures), len(ids)-submitted-len(failures))
+	if stopped {
+		fmt.Fprintf(diag, "\nSubmitted: %d\nFailed: %d\nNot attempted: %d\n", submitted, failed, len(ids)-submitted-failed)
 		return 1
 	}
 	fmt.Fprintf(out, "\nSubmitted: %d\nFailed: 0\n", submitted)
 	return 0
+}
+
+func report(w io.Writer, id string, r delivery.Receipt, err error) {
+	if r.ID == "" {
+		fmt.Fprintf(w, "%s: not_attempted: %v\n", id, err)
+		return
+	}
+	fmt.Fprintf(w, "%s: %s message_id=%s recording_status=%s", id, r.Status, r.ID, r.RecordingStatus)
+	if err != nil {
+		fmt.Fprintf(w, ": %v", err)
+	}
+	fmt.Fprintln(w)
 }

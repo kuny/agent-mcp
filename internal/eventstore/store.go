@@ -81,6 +81,9 @@ func Lookup(ctx context.Context, c config.EventStore, sender, id string) (string
 			var e event
 			err := dec.Decode(&e)
 			if err == io.EOF {
+				if request.MessageID != "" {
+					return "unknown", nil
+				}
 				return "", nil
 			}
 			if err != nil || e.ID <= after || e.Source != source {
@@ -97,6 +100,8 @@ func Lookup(ctx context.Context, c config.EventStore, sender, id string) (string
 			}
 			if request == d {
 				switch e.Type {
+				case "message.not_attempted":
+					return "not_attempted", nil
 				case "message.sent":
 					return "submitted", nil
 				case "message.failed":

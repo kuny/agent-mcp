@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"sync"
 
 	"agent-mcp/internal/config"
@@ -44,13 +44,15 @@ func (s *service) list(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) 
 }
 func (s *service) send(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, delivery.Receipt, error) {
 	r, err := s.core.SendReply(ctx, in.Recipient, in.Message, in.ReplyTo)
-	if r.ID != "" && r.Status != "not_attempted" {
+	if r.ID != "" {
 		s.mu.Lock()
 		s.recent[s.next] = r
 		s.next = (s.next + 1) % len(s.recent)
 		s.mu.Unlock()
 		if err != nil {
-			return nil, delivery.Receipt{}, fmt.Errorf("message_id=%s %s: %w", r.ID, r.Status, err)
+			// Returning a Go error makes the SDK discard structured output.
+			body, _ := json.Marshal(r)
+			return &mcp.CallToolResult{StructuredContent: r, IsError: r.Status != "submitted", Content: []mcp.Content{&mcp.TextContent{Text: string(body) + "\n" + err.Error()}}}, r, nil
 		}
 	}
 	return nil, r, err

@@ -41,7 +41,7 @@ func TestSend(t *testing.T) {
 		t.Fatal(r, err, f)
 	}
 	f.err = errors.New("failed")
-	if _, r, err := s.send(t.Context(), nil, in); err == nil || r.Status != "" || f.calls != 2 {
+	if result, r, err := s.send(t.Context(), nil, in); err != nil || !result.IsError || r.Status != "failed" || f.calls != 2 {
 		t.Fatal("failure or retry")
 	}
 	if _, _, err := s.list(t.Context(), nil, struct{}{}); err == nil {
@@ -79,6 +79,16 @@ func TestMCP(t *testing.T) {
 	if !call("send_message", args) || f.calls != 1 {
 		t.Fatal("delivery failed")
 	}
+	f.err = errors.New("transport failed")
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "send_message", Arguments: args})
+	if err != nil || !res.IsError {
+		t.Fatal(res, err)
+	}
+	receipt, ok := res.StructuredContent.(map[string]any)
+	if !ok || receipt["status"] != "failed" || receipt["recording_status"] != "disabled" || receipt["message_id"] == nil {
+		t.Fatal(res)
+	}
+
 }
 
 func TestReplyAndStatus(t *testing.T) {
@@ -107,14 +117,14 @@ func TestReplyAndStatus(t *testing.T) {
 	}
 	in.ReplyTo = ""
 	f.err = errors.New("transport failed")
-	_, _, err = s.send(ctx, nil, in)
-	if err == nil {
+	result, r, err := s.send(ctx, nil, in)
+	if err != nil || !result.IsError {
 		t.Fatal("expected failure")
 	}
 	id := strings.SplitN(f.msg, "id=", 2)[1]
 	id = strings.SplitN(id, "]", 2)[0]
 	_, got, errStatus := s.status(ctx, nil, statusInput{id})
-	if errStatus != nil || got.Status != "failed" || !strings.Contains(err.Error(), id) {
+	if errStatus != nil || got.Status != "failed" || r.ID != id || got != r {
 		t.Fatal(got, err, errStatus)
 	}
 	if _, _, err := s.status(ctx, nil, statusInput{}); err == nil {

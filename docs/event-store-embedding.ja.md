@@ -47,7 +47,8 @@ agent-mcpからSQLiteを直接操作してはならない。
 |---|---|
 | message.requested | 検証済みの配送要求を受け付けた |
 | message.sent | 配送処理が成功した |
-| message.failed | 配送処理が失敗した |
+| message.failed | 入力開始後に失敗した |
+| message.not_attempted | 要求記録後、入力を開始せず終了した |
 
 message.sentは配送処理の成功を意味し、受信者による読了やタスクの完了を意味しない。
 
@@ -83,7 +84,7 @@ event-storeが採番するイベントIDとmessage_idは区別する。
 2. message_idを確定する。
 3. message.requestedを記録する。
 4. 既存の配送処理を実行する。
-5. 配送結果に応じてmessage.sentまたはmessage.failedを記録する。
+5. 配送結果に応じてmessage.sent、message.failed、message.not_attemptedのいずれかを記録する。
 6. 呼び出し元に処理結果を返す。
 
 イベント記録を各配送実装に分散させず、共通の配送処理に組み込むこと。
@@ -118,7 +119,7 @@ event-storeが有効な場合：
 - 配送後のイベント記録に失敗した場合は、配送結果と記録結果を区別して報告する。
 - 記録失敗を理由にメッセージを自動再送しない。
 - 結果が確定できない場合は不明として扱う。
-- 未完了のイベントから配送の成否を推測しない。
+- 要求だけが残った場合は status=unknown、recording_status=unconfirmed とし、結果イベントを補わない。要求記録が未確認の場合も結果イベントを追加しない。
 
 外部コマンドの実行と配送処理を単一のトランザクションで管理できるとは仮定しない。
 

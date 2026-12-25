@@ -23,8 +23,9 @@ func setup(t *testing.T, cfg string) {
 	t.Setenv("FAIL", "")
 	t.Setenv("MODE", "0")
 	for name, data := range map[string]string{"config.json": cfg, "tmux": `#!/bin/sh
+shift
 case "$1" in
- list-panes) printf 'one\t%%1\t0\t0\ntwo\t%%2\t0\t0\nthree\t%%3\t0\t%s\n' "${MODE:-0}" ;;
+ list-panes) printf '11|%%1|0|0|one\n11|%%2|0|0|two\n11|%%3|0|%s|three\n' "${MODE:-0}" ;;
  send-keys)
    echo "$*" >> calls
    if [ "$4" = "-l" ]; then
@@ -90,7 +91,7 @@ func TestRejected(t *testing.T) {
 		check(t, 1, "send", "a", msg)
 	}
 	out, diag := check(t, 1, "send", "--all", "ok")
-	if out != "" || !strings.Contains(diag, "b: failed") || !strings.Contains(diag, "Not attempted: 2") || calls(t) != "" {
+	if out != "" || !strings.Contains(diag, "b: not_attempted") || !strings.Contains(diag, "Not attempted: 3") || calls(t) != "" {
 		t.Fatal(out, diag, calls(t))
 	}
 }
@@ -128,7 +129,7 @@ func TestPartialFailure(t *testing.T) {
 	setup(t, fixture)
 	t.Setenv("FAIL", "%2")
 	out, diag := check(t, 1, "send", "--all", "ok")
-	if out != "a: submitted\n" || !strings.Contains(diag, "b: failed: tmux command failed\nc: not_attempted\n\nSubmitted: 1\nFailed: 1\nNot attempted: 1") || calls(t) != "send-keys -t %1 -l -- ok\nsend-keys -t %1 Enter\nsend-keys -t %2 -l -- ok\n" {
+	if out != "a: submitted\n" || !strings.Contains(diag, "b: failed message_id=") || !strings.Contains(diag, "recording_status=disabled: tmux command failed\nc: not_attempted\n\nSubmitted: 1\nFailed: 1\nNot attempted: 1") || calls(t) != "send-keys -t %1 -l -- ok\nsend-keys -t %1 Enter\nsend-keys -t %2 -l -- ok\n" {
 		t.Fatal(out, diag, calls(t))
 	}
 }
@@ -140,5 +141,31 @@ func TestCanceled(t *testing.T) {
 	var buf bytes.Buffer
 	if run(ctx, []string{"send", "--all", "ok"}, &buf, &buf) != 1 || calls(t) != "" {
 		t.Fatal(buf.String())
+	}
+}
+
+func TestBroadcastResultUnconfirmed(t *testing.T) {
+	setup(t, fixture)
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+read -r line || :
+case "$line" in
+ *message.requested*) printf '{"id":1,%s' "${line#?}" ;;
+ *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile("store", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"event_store":{"enabled":true,"command":"` + dir + `/store","db":"` + dir + `/db"},` + fixture[1:]
+	if err := os.WriteFile("config.json", []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, diag := check(t, 1, "send", "--all", "ok")
+	if out != "" || !strings.Contains(diag, "a: submitted message_id=") || !strings.Contains(diag, "recording_status=unconfirmed") || !strings.Contains(diag, "Submitted: 1\nFailed: 0\nNot attempted: 2") || calls(t) != "send-keys -t %1 -l -- ok\nsend-keys -t %1 Enter\n" {
+		t.Fatal(out, diag, calls(t))
 	}
 }

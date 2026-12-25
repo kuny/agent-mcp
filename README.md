@@ -39,7 +39,9 @@ Add `"submit_delay_ms": 500` under `agents.codex` in the sender's configuration 
 
 After typing the message, the server waits for the configured interval and checks that the same pane still meets the delivery requirements before sending Enter. Cancellation during the wait or a change to the pane may leave text in the input field. There are no automatic retries. Check the field before sending again.
 
-Each MCP server process rejects further sends to a destination while delivery to it is in progress. It cannot prevent input from other processes or changes between the final check and Enter.
+On macOS and Linux, run cooperating processes under one OS user with a shared local `/tmp` and PID namespace. MCP and agentctl use flock on a directory per tmux server PID and pane ID under `/tmp/agent-mcp-locks-<UID>` (0700), independent of configuration and recording. Administrators must protect this tree from moves, removal and periodic cleanup during use. Replacing the keep file inside leaves the directory lock intact.
+
+Lock acquisition waits up to three seconds. Failure prevents input. The lock covers destination validation, body input, delay, recheck and Enter. Different panes can proceed concurrently. The OS releases locks on exit, which proves nothing about submission. Human input, unrelated tools and receiver state changes remain possible. Never run unattended. Check readiness each time. There is no automatic clearing or resending of leftover text.
 
 ## CLI for human operators (agentctl)
 
@@ -62,8 +64,8 @@ Successful results go to stdout. Errors and send logs go to stderr. Exit codes a
 ## MCP tools
 
 - Call `list_agents` with `{}` to list agents in ID order regardless of registration order. Example response: `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}`. An agent is `available` if the session name matches exactly and the session has exactly one pane, which is alive and outside copy mode or similar modes. This check does not assess permission or ability to respond. A failed tmux query returns an error.
-- Call `send_message` with `{"recipient":"claude","message":"Please review the design proposal."}`. On success it returns `{"message_id":"…","status":"submitted"}`. This confirms only that tmux processed the input. Even on failure, some text may have been entered. Inspect the pane before retrying.
-- Call `get_message_status` with `{"message_id":"…"}` to look up a result (`submitted` or `failed`) among this MCP server process's last 256 delivery attempts. Delivery errors include the message ID. Validation failures are never recorded. Restarting clears the in-memory history.
+- Call `send_message` with `{"recipient":"claude","message":"Please review the design proposal."}`. On success it returns `{"message_id":"…","status":"submitted","recording_status":"disabled"}`. This confirms only that tmux processed the input. Even on failure, some text may have been entered. Inspect the pane before retrying.
+- Call `get_message_status` with `{"message_id":"…"}` to look up both statuses among this MCP server process's last 256 validated requests. Delivery errors include the message ID. Validation failures are never recorded. Restarting clears the in-memory history.
 
 ### Senders and replies
 
@@ -98,7 +100,9 @@ Build [event-store](https://github.com/kuny/event-store) separately with `make b
 
 MCP and agentctl share the recording logic in `internal/delivery`. After validation, `internal/eventstore` runs the CLI directly and passes JSON on stdin to `append`. The first append creates the DB. Multiple processes can share it. Each event has source `agent-mcp` and data fields `project`, `sender`, `message_id`, `recipient` and `transport`. The request and result share a random message ID. The CLI assigns separate event IDs and timestamps. Bodies, environment values and diagnostics are omitted.
 
-- If `message.requested` cannot be confirmed, delivery is skipped. After one delivery attempt, `message.sent` means terminal submission succeeded and `message.failed` means the transport reported failure. Neither confirms what the recipient did.
+`status` tracks delivery. Validation rejection, cancellation before input and lock failure leave delivery unattempted. After a recorded request, use `not_attempted` (`message.not_attempted`) for no input attempt, `submitted` (`message.sent`) for successful Enter and `failed` (`message.failed`) for an interrupted attempt. Input may already be present after failure.
+
+`recording_status` is `disabled` for recording off, `confirmed` for verified writes and `unconfirmed` otherwise. An unconfirmed `message.requested` prevents both delivery and result recording. A lone request after restart yields `unknown` / `unconfirmed` without inventing an event. Missing requests and query errors produce lookup errors. Recording failures preserve the known delivery status and ID in structured MCP responses and memory.
 - Delivery and storage are separate operations. A crash can leave only the request. A timeout or lost output can occur after commit. A result recording error reports the delivery outcome separately, stops broadcasts and never triggers a retry.
 - After a cache miss, `get_message_status` pages through `query` for a matching request and result under the same sender and project (SHA-256 of the absolute configuration path after resolving symlinks). Moving the file changes scope. Reusing the path shares history. Protect the DB and configuration from unauthorized access or changes. Each append and the entire lookup have an eight-second timeout. Large histories can time out. Missing pairs or query failures leave the persisted outcome unknown.
 

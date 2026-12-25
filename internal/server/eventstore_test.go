@@ -30,18 +30,20 @@ func storeConfig(t *testing.T, dir, command, db string) config.Config {
 }
 
 func TestEventStoreFailures(t *testing.T) {
-	for _, tc := range []struct {
-		name, script string
-		calls        int
-	}{
-		{"missing", "", 0},
-		{"invalid acknowledgment", "exit 0", 0},
-		{"timeout", "exec sleep 10", 0},
-		{"post-send", `read -r line || :
+	const rejectResult = `read -r line || :
  case "$line" in
  *message.requested*) printf '{"id":1,%s' "${line#?}" ;;
  *) exit 1 ;;
- esac`, 1},
+ esac`
+	for _, tc := range []struct {
+		name, script, want string
+		calls              int
+	}{
+		{"missing", "", "not_attempted", 0},
+		{"invalid acknowledgment", "exit 0", "not_attempted", 0},
+		{"timeout", "exec sleep 10", "not_attempted", 0},
+		{"post-send", rejectResult, "submitted", 1},
+		{"post-failure", rejectResult, "failed", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -53,18 +55,15 @@ func TestEventStoreFailures(t *testing.T) {
 			}
 			cfg := storeConfig(t, dir, cmd, filepath.Join(dir, "events"))
 			f := new(fake)
+			if tc.name == "post-failure" {
+				f.err = errors.New("failed")
+			}
 			s := service{core: delivery.New(cfg, "a", f)}
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
-			_, _, err := s.send(ctx, nil, input{Recipient: "bob", Message: "secret"})
-			if err == nil || f.calls != tc.calls {
-				t.Fatal(f.calls, err)
-			}
-			if tc.name == "timeout" && !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatal(err)
-			}
-			if tc.calls == 1 && (!strings.Contains(err.Error(), "submitted") || !strings.Contains(err.Error(), "recording unconfirmed") || s.recent[0].Status != "submitted") {
-				t.Fatal(err)
+			res, r, err := s.send(ctx, nil, input{Recipient: "bob", Message: "secret"})
+			if err != nil || f.calls != tc.calls || r.ID == "" || r.RecordingStatus != "unconfirmed" || r != s.recent[0] || res.IsError != (tc.want != "submitted") || r.Status != tc.want {
+				t.Fatal(r, res, err)
 			}
 		})
 	}
@@ -128,9 +127,17 @@ func TestEventStoreCLI(t *testing.T) {
 			}
 		}
 	}
+	limited, cancel := context.WithCancel(ctx)
+	defer cancel()
+	deferred := delivery.New(cfg, "a", cancelTransport{new(fake), cancel})
+	r, sendErr := deferred.Send(limited, "bob", "secret")
+	_, restored, lookupErr := restarted.status(ctx, nil, statusInput{r.ID})
+	if !errors.Is(sendErr, context.Canceled) || lookupErr != nil || restored != r || r.Status != "not_attempted" || r.RecordingStatus != "confirmed" {
+		t.Fatal(r, restored, sendErr, lookupErr)
+	}
 	out, err := exec.Command(cmd, "--db", db, "query").Output()
 	raw := string(out)
-	if err != nil || strings.Count(raw, "message.requested") != 4 || strings.Count(raw, "message.sent") != 2 || strings.Count(raw, "message.failed") != 2 || strings.Contains(raw, "secret") || strings.Contains(raw, "private diagnostic") || strings.Contains(raw, dir) {
+	if err != nil || strings.Count(raw, "message.requested") != 5 || strings.Count(raw, "message.not_attempted") != 1 || strings.Count(raw, "message.sent") != 2 || strings.Count(raw, "message.failed") != 2 || strings.Contains(raw, "secret") || strings.Contains(raw, "private diagnostic") || strings.Contains(raw, dir) {
 		t.Fatal(raw, err)
 	}
 }
@@ -164,8 +171,18 @@ esac
 			t.Fatal(err)
 		}
 		r, err := core.StoredReceipt(t.Context(), id)
-		if complete && (err != nil || r.Status != "submitted") || !complete && (err == nil || !strings.Contains(err.Error(), "unknown or expired")) {
+		if complete && (err != nil || r.Status != "submitted") || !complete && (err != nil || r.Status != "unknown" || r.RecordingStatus != "unconfirmed") {
 			t.Fatal(r, err)
 		}
 	}
+}
+
+type cancelTransport struct {
+	*fake
+	cancel context.CancelFunc
+}
+
+func (tr cancelTransport) Send(ctx context.Context, _, _ string) error {
+	tr.cancel()
+	return delivery.BeforeInput(ctx.Err())
 }

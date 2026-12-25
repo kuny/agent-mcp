@@ -200,7 +200,7 @@ agentctlは既存のメッセージ送信機能を利用する別のインター
 
 ```text
 claude: submitted
-codex:  failed
+codex:  failed message_id=… recording_status=disabled
 other:  not_attempted
 
 Submitted: 1
@@ -333,3 +333,5 @@ bin/agentctl send --all "共同で検討してください"
 実装前に既存コードを調査し、必要最小限の変更で実現すること。
 
 作業完了後、変更内容、テスト結果、設計上の判断、残っている制約を報告すること。
+
+記録有効時は各送信の ID と recording_status も表示する。記録未確認時は一斉送信を止め、終了コード 1 を返す。配送成功分は成功に数え、事前検証で拒否した場合は全件を未実行に数える。

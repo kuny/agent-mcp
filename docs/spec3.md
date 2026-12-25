@@ -200,7 +200,7 @@ Example output after a partial failure
 
 ```text
 claude: submitted
-codex:  failed
+codex:  failed message_id=… recording_status=disabled
 other:  not_attempted
 
 Submitted: 1
@@ -333,3 +333,5 @@ Exclude the following features from this change.
 Inspect the existing code before implementation and keep changes to the minimum necessary.
 
 After completion, report changes, test results, design decisions, and remaining limitations.
+
+With recording enabled, report each send ID and recording_status. Unconfirmed recording stops broadcast with exit code 1. Count submitted messages as successes even then. Count all destinations as unattempted on preflight rejection.
