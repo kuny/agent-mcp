@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"agent-mcp/internal/config"
+	"agent-mcp/internal/eventstore"
 )
 
 type Transport interface {
@@ -108,10 +110,42 @@ func (s Service) SendReply(ctx context.Context, recipient, message, replyTo stri
 	if err := ctx.Err(); err != nil {
 		return Receipt{}, err
 	}
-	status = "failed"
-	if err := s.transport.Send(ctx, s.cfg.Agents[recipient].Session, message); err != nil {
-		return Receipt{id, status}, err
+	a := s.cfg.Agents[recipient]
+	store := s.cfg.EventStore
+	data := eventstore.Data{Project: store.Project, Sender: s.sender, MessageID: id, Recipient: recipient, Transport: a.Transport}
+	if store.Enabled {
+		if err := eventstore.Append(ctx, store, "message.requested", data); err != nil {
+			return Receipt{id, "not_attempted"}, fmt.Errorf("message_id=%s not attempted: request recording unconfirmed: %w", id, err)
+		}
 	}
 	status = "submitted"
-	return Receipt{id, status}, nil
+	kind := "message.sent"
+	err := ctx.Err()
+	if err == nil {
+		err = s.transport.Send(ctx, a.Session, message)
+	}
+	if err != nil {
+		status = "failed"
+		kind = "message.failed"
+	}
+	if store.Enabled {
+		// Cancellation can interrupt delivery. Still give its result a bounded write.
+		if recordErr := eventstore.Append(context.WithoutCancel(ctx), store, kind, data); recordErr != nil {
+			err = errors.Join(err, fmt.Errorf("result recording unconfirmed; do not retry automatically: %w", recordErr))
+		}
+	}
+	return Receipt{id, status}, err
+}
+
+func (s Service) StoredReceipt(ctx context.Context, id string) (Receipt, error) {
+	if s.cfg.EventStore.Enabled && messageID.MatchString(id) {
+		status, err := eventstore.Lookup(ctx, s.cfg.EventStore, s.sender, id)
+		if err != nil {
+			return Receipt{}, fmt.Errorf("delivery status unknown: %w", err)
+		}
+		if status != "" {
+			return Receipt{id, status}, nil
+		}
+	}
+	return Receipt{}, errors.New("unknown or expired message_id")
 }

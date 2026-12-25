@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -36,7 +35,7 @@ func New(cfg config.Config, sender string, t delivery.Transport) *mcp.Server {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_agents", Description: "List registered agents. Availability does not imply readiness or permission."}, s.list)
 	mcp.AddTool(srv, &mcp.Tool{Name: "send_message", Description: "Submit one line with a server-generated sender tag. Optional reply_to is the original message_id. Never retry automatically."}, s.send)
-	mcp.AddTool(srv, &mcp.Tool{Name: "get_message_status", Description: "Look up one of this server’s last 256 sends. submitted means terminal input succeeded, not acknowledgment."}, s.status)
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_message_status", Description: "Look up a recent send or a persisted result for this sender and project. submitted means terminal input succeeded, not acknowledgment."}, s.status)
 	return srv
 }
 func (s *service) list(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, list, error) {
@@ -45,25 +44,27 @@ func (s *service) list(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) 
 }
 func (s *service) send(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, delivery.Receipt, error) {
 	r, err := s.core.SendReply(ctx, in.Recipient, in.Message, in.ReplyTo)
-	if r.ID != "" {
+	if r.ID != "" && r.Status != "not_attempted" {
 		s.mu.Lock()
 		s.recent[s.next] = r
 		s.next = (s.next + 1) % len(s.recent)
 		s.mu.Unlock()
 		if err != nil {
-			return nil, delivery.Receipt{}, fmt.Errorf("message_id=%s failed: %w", r.ID, err)
+			return nil, delivery.Receipt{}, fmt.Errorf("message_id=%s %s: %w", r.ID, r.Status, err)
 		}
 	}
 	return nil, r, err
 }
 
-func (s *service) status(_ context.Context, _ *mcp.CallToolRequest, in statusInput) (*mcp.CallToolResult, delivery.Receipt, error) {
+func (s *service) status(ctx context.Context, _ *mcp.CallToolRequest, in statusInput) (*mcp.CallToolResult, delivery.Receipt, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, r := range s.recent {
 		if r.ID != "" && r.ID == in.ID {
+			s.mu.Unlock()
 			return nil, r, nil
 		}
 	}
-	return nil, delivery.Receipt{}, errors.New("unknown or expired message_id")
+	s.mu.Unlock()
+	r, err := s.core.StoredReceipt(ctx, in.ID)
+	return nil, r, err
 }

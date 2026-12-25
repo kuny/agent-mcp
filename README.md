@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-agent-mcp is an experimental stdio MCP server for sending single-line messages between agents such as Claude Code and Codex CLI running in separate tmux sessions. As described in the [specification](docs/spec.md), it does not start or stop agents, reply automatically, retry delivery, or persist messages.
+agent-mcp is an experimental stdio MCP server for sending single-line messages between agents such as Claude Code and Codex CLI running in separate tmux sessions. As described in the [specification](docs/spec.md), it does not start or stop agents, reply automatically, retry delivery, or persist message bodies.
 
 **Direct sending is disabled by default.** When enabled, the server types the message into the destination pane and presses Enter. A shell could execute the message as a command, and an approval prompt could trigger an unintended action. tmux cannot fully verify readiness. Use direct sending only where an administrator can confirm before every send that the receiving agent is waiting with an empty input field. Do not use it unattended.
 
@@ -63,7 +63,7 @@ Successful results go to stdout. Errors and send logs go to stderr. Exit codes a
 
 - Call `list_agents` with `{}` to list agents in ID order regardless of registration order. Example response: `{"agents":[{"id":"claude","available":true},{"id":"codex","available":false}]}`. An agent is `available` if the session name matches exactly and the session has exactly one pane, which is alive and outside copy mode or similar modes. This check does not assess permission or ability to respond. A failed tmux query returns an error.
 - Call `send_message` with `{"recipient":"claude","message":"Please review the design proposal."}`. On success it returns `{"message_id":"…","status":"submitted"}`. This confirms only that tmux processed the input. Even on failure, some text may have been entered. Inspect the pane before retrying.
-- Call `get_message_status` with `{"message_id":"…"}` to look up a result (`submitted` or `failed`) among this MCP server process's last 256 delivery attempts. Delivery errors include the message ID. Validation failures are never recorded. Restarting clears the history.
+- Call `get_message_status` with `{"message_id":"…"}` to look up a result (`submitted` or `failed`) among this MCP server process's last 256 delivery attempts. Delivery errors include the message ID. Validation failures are never recorded. Restarting clears the in-memory history.
 
 ### Senders and replies
 
@@ -81,6 +81,28 @@ For MCP messages, the server prefixes the body with the startup `--agent-id` and
 The server rejects unregistered or partially matched destinations, self-addressed messages, and destinations without permission. It rejects blank messages, newlines, control characters, and oversized messages. The global `max_message_length` setting accepts positive integers and defaults to 1000 Unicode code points.
 
 For each send, the server logs the timestamp, message ID, sender, recipient, character count, and result to stderr. Logs omit message bodies. The server reserves stdout for MCP. Messages may remain visible on the recipient's screen or in its history.
+
+## Optional delivery history
+
+Build [event-store](https://github.com/kuny/event-store) separately with `make build` (Go, CGO and a C compiler). Install `bin/event-store` at the configured path. Create a private, writable DB directory. Add this top-level setting to the existing configuration and restart the servers. Both paths must be absolute. History is disabled by default.
+
+```json
+{
+  "event_store": {
+    "enabled": true,
+    "command": "/usr/local/bin/event-store",
+    "db": "/var/lib/agent-mcp/events.db"
+  }
+}
+```
+
+MCP and agentctl share the recording logic in `internal/delivery`. After validation, `internal/eventstore` runs the CLI directly and passes JSON on stdin to `append`. The first append creates the DB. Multiple processes can share it. Each event has source `agent-mcp` and data fields `project`, `sender`, `message_id`, `recipient` and `transport`. The request and result share a random message ID. The CLI assigns separate event IDs and timestamps. Bodies, environment values and diagnostics are omitted.
+
+- If `message.requested` cannot be confirmed, delivery is skipped. After one delivery attempt, `message.sent` means terminal submission succeeded and `message.failed` means the transport reported failure. Neither confirms what the recipient did.
+- Delivery and storage are separate operations. A crash can leave only the request. A timeout or lost output can occur after commit. A result recording error reports the delivery outcome separately, stops broadcasts and never triggers a retry.
+- After a cache miss, `get_message_status` pages through `query` for a matching request and result under the same sender and project (SHA-256 of the absolute configuration path after resolving symlinks). Moving the file changes scope. Reusing the path shares history. Protect the DB and configuration from unauthorized access or changes. Each append and the entire lookup have an eight-second timeout. Large histories can time out. Missing pairs or query failures leave the persisted outcome unknown.
+
+Run `EVENT_STORE_BIN=/usr/local/bin/event-store go test -count=1 ./...` to include real CLI tests.
 
 ## Implementation
 

@@ -2,10 +2,13 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -27,9 +30,16 @@ type Agent struct {
 	Session       string        `json:"session"`
 	Confirmed     bool          `json:"direct_send_confirmed"`
 }
+type EventStore struct {
+	Enabled bool   `json:"enabled"`
+	Command string `json:"command"`
+	DB      string `json:"db"`
+	Project string `json:"-"`
+}
 type Config struct {
-	Agents map[string]Agent `json:"agents"`
-	Max    int              `json:"max_message_length"`
+	EventStore EventStore       `json:"event_store"`
+	Agents     map[string]Agent `json:"agents"`
+	Max        int              `json:"max_message_length"`
 }
 
 const Human = "human"
@@ -61,6 +71,20 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if _, ok := c.Agents[Human]; ok {
 		return Config{}, errors.New("human is a reserved ID")
+	}
+	if e := &c.EventStore; e.Enabled {
+		if !filepath.IsAbs(e.Command) || !filepath.IsAbs(e.DB) {
+			return Config{}, errors.New("event_store requires absolute command and db paths")
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return Config{}, err
+		}
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			return Config{}, err
+		}
+		e.Project = fmt.Sprintf("%x", sha256.Sum256([]byte(abs)))
 	}
 	seen := map[string]bool{}
 	for id, a := range c.Agents {
